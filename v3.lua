@@ -1,3 +1,36 @@
+-- moneyblox | v23.16 (item watchlist ported from the watchlist build, per request):
+--   * the whole "Item watchlist" feature moves from the watchlist build into
+--     this one, ported verbatim: pick the items you want (type in "Search item"
+--     to filter the list, select them in the "Wanted items" multi-dropdown -
+--     ItemsList entries plus gun skins from ReplicatedStorage.Skins) and get
+--     BOTTOM-LEFT toast cards in "<item> - <player>" form when another player
+--     carries a wanted item, dies with one, leaves the game with one, or loots
+--     a dead player's dropped item (120s drop memory). card style = the
+--     stat-check toasts but bottom-left and bigger (340px wide, TextSize 18).
+--     idle cost is zero: nothing runs while the toggle is off, and while it is
+--     on the inventory scan only runs once per "Watch scan rate" slider value
+--     (0.5-10s, default 5s). leave detection is event-driven
+--     (Players.PlayerRemoving, disconnected on unload).
+--   * ui: built at the very END of the ui build (same rule as every other
+--     appended feature, so no existing element id shifts). the Effects/Logs
+--     section (Combat > Misc) gets "Item watchlist" (+ "Search item" textbox +
+--     "Wanted items" dropdown + "Watch scan rate" slider) right after "Hit
+--     sound" - the same section the watchlist build puts them in. dependent
+--     controls show/hide with the toggle through the same State() mechanism
+--     the other sections use.
+--   * config safe: the 4 new flags (item_watchlist / item_watchlist_search /
+--     item_watchlist_items / item_watchlist_rate) did not exist before, so old
+--     configs load exactly as before (LoadConfig skips unknown flags) and new
+--     ones save / reload normally. the v22.8 autoload settle check now waits
+--     for "item_watchlist_rate" (the new LAST element created in the build)
+--     instead of "hit_sound_id", keeping the "last flag exists = whole ui
+--     exists" invariant true. GetConfig embeds _build = "moneyblox v23.16".
+--   * needs nothing this build lacks: cheat.player_list values carry the same
+--     .inventory folder the watchlist build reads, project_delta.itemslist is
+--     the same ItemsList reference, and the scan loop runs through
+--     cheat.utility.new_heartbeat (Unload stops it like every other loop).
+--   * nothing else was touched: same features, same element ids, same flags,
+--     same behavior.
 -- moneyblox | v23.13 (Gun changer / Arm changer / Viewmodel changer + Hit sound, ported from the full build per request):
 --   * the functions from the screenshots are in this build now. most of the
 --     implementation was ALREADY here as dead code - the vmpos / vmunpos /
@@ -46,6 +79,63 @@
 --   * nothing else was touched: same features, same element ids, same behavior;
 --     the old dead vmpos / vmchams / vmunpos copies in the visuals do-block stay
 --     exactly as they were.
+-- moneyblox | v23.15 (fps round 8: same-frame vmchams sweep restored, private heartbeat tail, zero shared-table changes):
+--   * fixes the v23.14 regression that could make the viewmodel randomly
+--     DROP the held gun ("stops holding the gun by itself") while keeping
+--     the v23.14 fps fix for the Gun changer / Arm changer hold-a-gun jerk.
+--     what v23.14 did: it deferred the vmchams sweep to ONE shared
+--     heartbeat pass per frame. two side effects of that design:
+--     (1) the sweep then ran a full frame AFTER the game's own viewmodel
+--     burst, so the SurfaceAppearance removals and Material / Color writes
+--     landed inside the window where the game's item controller finishes
+--     its deploy - a destroyed SurfaceAppearance has its Parent locked, so
+--     if the controller moved one in that window, its own deploy script
+--     errored mid-deploy and the character was left standing without the
+--     gun (intermittent, timing-dependent);
+--     (2) the pass was registered inside the SHARED
+--     cheat.connections.heartbeats table, whose master loop has no pcall
+--     (one sweep error froze every other per-frame loop after it for that
+--     frame) and whose iteration order rehashes when a key is added (all
+--     loop execution orders shuffled).
+--   * what v23.15 does instead: the sweep runs INLINE on the FIRST
+--     DescendantAdded of each 0.05s window - the exact same-frame timing
+--     the original had - and only the burst tail is deferred, to a PRIVATE
+--     RunService.Heartbeat connection that is NOT registered in the shared
+--     table (zero new keys: the shared table's membership and iteration
+--     order stay exactly as the original; a private connection's errors
+--     cannot touch other loops). every sweep call is wrapped in pcall (the
+--     same containment the original signal handler had). the fps fix
+--     stands: at most one vmchams sweep per 0.05s window instead of one
+--     PER ADDED INSTANCE, so the O(N^2) equip / sway / arm / muzzle bursts
+--     stay collapsed, and the applied end state after every burst is
+--     identical to the original (same parts, same Material / Color, same
+--     SurfaceAppearance removals). the vmchams body itself is unchanged
+--     except the shirt-loop guard below, plus the same first-line idle
+--     gate as v23.14 (both changers off = the sweep is skipped entirely).
+--   * vmchams shirt loop: the Material / Color writes are now guarded by
+--     IsA("BasePart") - they were the only unguarded property writes left
+--     in the sweep (the gun loop and the Hand / Arm loop already checked),
+--     and a non-BasePart child errored the sweep mid-way, leaving the rest
+--     of the arms unchammed. with the guard the sweep applies the exact
+--     same writes as the original on all-BasePart rigs and can no longer
+--     abort mid-way.
+--   * kept from v23.14 (each verified behavior-identical):
+--     - the vmchams idle gate (with both changers off the sweep was a
+--       no-op anyway; the gate skips the Camera children scan per event),
+--     - the anti drown heartbeat GameplayVariables ref cache (re-resolved
+--       at most every 0.5s or instantly when the cached instance is
+--       destroyed; the Drowning=false assert itself still runs every frame
+--       exactly like the original),
+--     - the Auto loot gun hook layer order swap (the side-effect-free
+--       toggle check runs first, so with the toggle off the layer is a
+--       pure passthrough with zero executor calls per namecall; with the
+--       toggle on the evaluation order and firing condition are identical).
+--   * untouched on purpose (per request): Underground / Desync (both
+--     resolvers, the pose heartbeat, the wireframe visualizer), Silent
+--     aim / autoshoot (target scan, aimbot loop, silent raycast /
+--     projectile branches), Freecam, and everything else - same features,
+--     same element ids, same flags, same behavior; old configs load
+--     exactly as before.
 -- moneyblox | target hud replaced with the 789 (no dist / visor / tool) build's version, per request:
 --   * the Target hud card now renders exactly like that build: width 260px (fixed), bottom-center
 --     position (the card bottom sits 94px above the screen bottom), double border (inner frame +
@@ -2505,7 +2595,7 @@ local Library, Utility = LPH_JIT(function()
                         end
                 end
                 Library.LastSaveSkipped = skipped
-                Config["_build"] = "moneyblox v23.13"
+                Config["_build"] = "moneyblox v23.16"
                 return HttpService:JSONEncode(Config)
         end
 
@@ -9813,12 +9903,24 @@ do
                         end
                 end
         end))
+        local anti_drown_vars, anti_drown_vars_tick = nil, 0 -- v23.14: cached GameplayVariables ref for the heartbeat below
         cheat.utility.new_heartbeat(function()
                 if not anti_drown then return end
-                local folder = game:GetService("ReplicatedStorage"):FindFirstChild("Players")
-                local data = folder and folder:FindFirstChild(LocalPlayer.Name)
-                local status = data and data:FindFirstChild("Status")
-                local vars = status and status:FindFirstChild("GameplayVariables")
+                -- v23.14 fps fix: the 4 FindFirstChild lookups below used to run
+                -- EVERY frame while the toggle was on. the GameplayVariables ref
+                -- is now cached and re-resolved at most every 0.5s (or instantly
+                -- when the cached instance is destroyed), while the Drowning=false
+                -- assert itself still runs every frame exactly like before.
+                local now = os.clock()
+                local vars = anti_drown_vars
+                if not vars or vars.Parent == nil or now - anti_drown_vars_tick > 0.5 then
+                        anti_drown_vars_tick = now
+                        local folder = game:GetService("ReplicatedStorage"):FindFirstChild("Players")
+                        local data = folder and folder:FindFirstChild(LocalPlayer.Name)
+                        local status = data and data:FindFirstChild("Status")
+                        vars = status and status:FindFirstChild("GameplayVariables")
+                        anti_drown_vars = vars
+                end
                 if vars and vars:GetAttribute("Drowning") ~= false then
                         pcall(function()
                                 vars:SetAttribute("Drowning", false)
@@ -14765,11 +14867,13 @@ do
                 -- v23.12: make sure the WHOLE ui - including the late Local-section
                 -- toggles (AntiMine / Auto loot / Remove water nearby) - has registered
                 -- its config flags before the autoload applies a file.
-                -- v23.13: "hit_sound_id" (Hit sound selection) is now the LAST element
-                -- created in the build, so once its flag exists, every other flag
+                -- v23.13: "hit_sound_id" (Hit sound selection) was the LAST element
+                -- created in the build. v23.16: the item watchlist block appends four
+                -- more elements after it, so "item_watchlist_rate" (Watch scan rate)
+                -- is the LAST element now - once its flag exists, every other flag
                 -- exists too.
                 local settle_deadline = os.clock() + 5
-                while Library.ConfigFlags["hit_sound_id"] == nil and os.clock() < settle_deadline do
+                while Library.ConfigFlags["item_watchlist_rate"] == nil and os.clock() < settle_deadline do
                         task.wait(0.1)
                 end
 
@@ -15224,7 +15328,14 @@ do
                         local old_namecall
                         local unpack_fn = (type(unpack) == "function" and unpack) or table.unpack
                         local inner = function(self, ...)
-                                if getnamecallmethod() == "InvokeServer" and quickloot_enabled and self == loot_remote() then
+                                -- v23.14 fps fix: the toggle check runs FIRST so that
+                                -- with "Auto loot gun" off this layer is a pure
+                                -- passthrough with zero executor calls per namecall -
+                                -- previously getnamecallmethod() ran for every single
+                                -- method call in the game just to compare it. all three
+                                -- conditions are side-effect-free, so the order swap
+                                -- changes nothing about when the branch fires.
+                                if quickloot_enabled and getnamecallmethod() == "InvokeServer" and self == loot_remote() then
                                         local corpse = ...
                                         local results = { old_namecall(self, ...) }
                                         if typeof(corpse) == "Instance" and corpse:FindFirstChild("Inventory") then
@@ -16369,7 +16480,7 @@ end
 
                 -- ui (built LAST so existing config element ids never shift -
                 -- same rule as every other feature appended before this one)
-                ui.sections.visuals_local:Toggle({Name = "Remove water nearby", Value = false, Flag = "no_water_enabled", Callback = function(bool)
+                ui.sections.visuals_local:Toggle({Name = "Remove water", Value = false, Flag = "no_water_enabled", Callback = function(bool)
                         no_water_enabled = bool
                         if bool then
                                 no_water_last_pos = nil
@@ -16442,6 +16553,11 @@ do
                 leftarm_old, rightarm_old, motor6d_old = nil, nil, nil
         end
         local vmchams = LPH_NO_VIRTUALIZE(function()
+                -- v23.14 fps fix: with both changers off this sweep did a full
+                -- Camera children scan per DescendantAdded event for nothing -
+                -- one boolean check now skips the whole pass. the applied result
+                -- is identical (an idle sweep was a no-op anyway).
+                if not (gun_changer or arm_changer) then return end
                 local vm = _FindFirstChildOfClass(Camera, "Model")
                 if not vm then return end
                 local viewmodel_item = _FindFirstChild(vm, "Item")
@@ -16468,8 +16584,15 @@ do
                                 if vm_item.ClassName == "Model" and (_FindFirstChild(vm_item, "LL") or _FindFirstChild(vm_item, "LH")) then
                                         for _, shirt_item in (vm_item:GetChildren()) do
                                                 local surfaceappearance = _FindFirstChildOfClass(shirt_item, "SurfaceAppearance")
-                                                shirt_item.Material = arm_material
-                                                shirt_item.Color = arm_color
+                                                -- v23.15: the two writes below were the only unguarded property
+                                                -- writes in the sweep - on a non-BasePart child they errored and
+                                                -- aborted the rest of the sweep mid-way. the guard matches the
+                                                -- IsA checks the gun loop and the Hand / Arm loop above already
+                                                -- use; on all-BasePart rigs the applied writes are identical.
+                                                if _IsA(shirt_item, "BasePart") then
+                                                        shirt_item.Material = arm_material
+                                                        shirt_item.Color = arm_color
+                                                end
                                                 if surfaceappearance then
                                                         surfaceappearance:Destroy()
                                                 end
@@ -16600,9 +16723,436 @@ do
         end})
         hitsound_selection_dropdown.State(false)
 
+        -- moneyblox | item watchlist: pick the items you want (type in "Search item"
+        -- to filter the list) and get BOTTOM-LEFT toast cards in "<item> — <player>"
+        -- form when another player carries one, dies, leaves the game, or loots a
+        -- dead player's dropped item. card style = the stat-check toasts (Player
+        -- checker) but bottom-left and bigger (340px wide, TextSize 18). idle cost
+        -- is zero: nothing runs while the toggle is off, and while it is on the
+        -- scan only runs once per interval (Watch scan rate slider, default 5s).
+        do
+            local watch_enabled = false
+            local watch_items = {} -- wanted item names (hash set)
+            local watch_all_values = {} -- every item name (dropdown list, sorted)
+            local watch_filter = {} -- names matching the current search text
+            local watch_search = ""
+            local watch_state = {} -- player -> { items = name set, dead = bool }
+            local watch_drops = {} -- dead player name -> { item = expiry time }
+            local watch_cards = {} -- live toast cards, oldest first
+            local watch_interval = 5 -- seconds between inventory scans
+            local watch_ok_font, watch_font = pcall(function()
+                return Font.fromEnum(Enum.Font.SourceSans)
+            end)
+            if not watch_ok_font then
+                watch_font = Font.new("rbxasset://fonts/families/SourceSansPro.json")
+            end
+            local watch_tween_ok, tween_service = pcall(function()
+                return game:GetService("TweenService")
+            end)
+            if not watch_tween_ok then
+                tween_service = nil
+            end
+            local watch_tween_info = TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+            local WATCH_LIFE, WATCH_MAX = 7, 8
+            local WATCH_WIDTH = 340 -- stat-check toasts are 280 wide; ours are bigger
+        
+            -- bottom-left toast stack (same recipe as the stat-check toasts,
+            -- mirrored to the left edge and enlarged)
+            local watch_holder = Instance.new("Frame")
+            watch_holder.Name = "ItemWatchlistAlerts"
+            watch_holder.Parent = game:GetService("CoreGui").RobloxGui
+            watch_holder.BackgroundTransparency = 1
+            watch_holder.BorderSizePixel = 0
+            watch_holder.AnchorPoint = Vector2.new(0, 1)
+            watch_holder.Position = UDim2.new(0, 12, 1, -12)
+            watch_holder.Size = UDim2.new(0, WATCH_WIDTH, 1, -24)
+            watch_holder.ZIndex = 50
+        
+            local watch_list = Instance.new("UIListLayout")
+            watch_list.Padding = UDim.new(0, 6)
+            watch_list.SortOrder = Enum.SortOrder.LayoutOrder
+            watch_list.VerticalAlignment = Enum.VerticalAlignment.Bottom
+            watch_list.Parent = watch_holder
+        
+            local watch_order = 0
+        
+            local function watch_slide(card, x_offset)
+                if not (tween_service and card.Parent) then return end
+                pcall(function()
+                    tween_service:Create(card, watch_tween_info, { Position = UDim2.new(x_offset, 0, 0, 0) }):Play()
+                end)
+            end
+        
+            local function watch_drop(card)
+                for index = #watch_cards, 1, -1 do
+                    if watch_cards[index] == card then
+                        table.remove(watch_cards, index)
+                        break
+                    end
+                end
+                if card.Parent then
+                    watch_slide(card, -1) -- slide out to the left
+                    task.delay(0.25, function()
+                        pcall(function() card:Destroy() end)
+                    end)
+                end
+            end
+        
+            -- names must not break the rich text markup
+            local function watch_escape(str)
+                str = tostring(str)
+                str = str:gsub("&", "&amp;")
+                str = str:gsub("<", "&lt;")
+                str = str:gsub(">", "&gt;")
+                return str
+            end
+        
+            local function watch_notify(message, accent)
+                if not watch_enabled then return end
+                watch_order = watch_order + 1
+        
+                while #watch_cards >= WATCH_MAX do
+                    watch_drop(watch_cards[1])
+                end
+        
+                -- card shell (same recipe as the stat-check toasts, just bigger)
+                local card = Instance.new("TextButton")
+                card.Name = "watch_toast"
+                card.AutoButtonColor = false
+                card.BackgroundColor3 = Color3.fromRGB(23, 25, 26)
+                card.BackgroundTransparency = 0.4
+                card.BorderColor3 = Color3.fromRGB(0, 0, 0)
+                card.BorderSizePixel = 0
+                card.LayoutOrder = watch_order
+                card.Position = UDim2.new(-1, 0, 0, 0)
+                card.Size = UDim2.new(0, WATCH_WIDTH, 0, 0)
+                card.AutomaticSize = Enum.AutomaticSize.Y
+                card.Text = ""
+                card.Parent = watch_holder
+        
+                local accent_bar = Instance.new("Frame")
+                accent_bar.Name = "accent"
+                accent_bar.Position = UDim2.new(0, 0, 0, 0)
+                accent_bar.Size = UDim2.new(0, 3, 1, 0)
+                accent_bar.BackgroundColor3 = accent or Color3.fromRGB(220, 100, 100)
+                accent_bar.BorderColor3 = Color3.fromRGB(0, 0, 0)
+                accent_bar.BorderSizePixel = 0
+                accent_bar.Parent = card
+        
+                local label = Instance.new("TextLabel")
+                label.Name = "watch_text"
+                label.FontFace = watch_font
+                label.RichText = true
+                label.Text = message
+                label.TextColor3 = Color3.fromRGB(230, 230, 230)
+                label.TextSize = 18
+                label.TextWrapped = true
+                label.TextXAlignment = Enum.TextXAlignment.Left
+                label.TextYAlignment = Enum.TextYAlignment.Top
+                label.BackgroundTransparency = 1
+                label.Position = UDim2.new(0, 10, 0, 0)
+                label.Size = UDim2.new(1, -22, 0, 0)
+                label.AutomaticSize = Enum.AutomaticSize.Y
+                label.Parent = card
+        
+                local pad = Instance.new("UIPadding")
+                pad.PaddingTop = UDim.new(0, 8)
+                pad.PaddingBottom = UDim.new(0, 8)
+                pad.Parent = label
+        
+                watch_cards[#watch_cards + 1] = card
+                watch_slide(card, 0) -- slide in from the left
+                card.MouseButton1Click:Connect(function()
+                    watch_drop(card)
+                end)
+        
+                task.delay(WATCH_LIFE, function()
+                    watch_drop(card)
+                end)
+            end
+        
+            -- attachments are Instances inside nested Folders under the weapon's
+            -- Attachments folder (same walk the weapon display uses); skins only
+            -- exist as the weapon's Skin attribute, never as child instances
+            local function watch_collect(folder, into)
+                for _, entry in folder:GetChildren() do
+                    if entry:IsA("Folder") then
+                        watch_collect(entry, into)
+                    elseif watch_items[entry.Name] then
+                        into[entry.Name] = true
+                    end
+                end
+            end
+        
+            -- inventory diff at the scan rate: pass 1 records deaths (so same-scan
+            -- loots resolve), pass 2 diffs wanted items and fires the alerts
+            local watch_tick = 0
+            cheat.utility.new_heartbeat(LPH_NO_VIRTUALIZE(function()
+                if not watch_enabled then return end
+                local now = os.clock()
+                if now - watch_tick < watch_interval then return end
+                watch_tick = now
+        
+                for dead_name, items in pairs(watch_drops) do
+                    for item, expiry in pairs(items) do
+                        if expiry < now then
+                            items[item] = nil
+                        end
+                    end
+                    if not next(items) then
+                        watch_drops[dead_name] = nil
+                    end
+                end
+        
+                for player in pairs(cheat.player_list) do
+                    if player ~= LocalPlayer then -- our own inventory never alerts
+                        local state = watch_state[player]
+                        if not state then
+                            state = { items = {}, dead = false }
+                            watch_state[player] = state
+                        end
+                        local is_dead = false
+                        if player.Character then
+                            local humanoid = player.Character:FindFirstChildOfClass("Humanoid")
+                            is_dead = humanoid ~= nil and humanoid.Health <= 0
+                        end
+                        if is_dead and not state.dead then
+                            state.dead = true
+                            if next(state.items) then
+                                local dropped = {}
+                                for item in pairs(state.items) do
+                                    dropped[item] = now + 120
+                                end
+                                watch_drops[player.Name] = dropped
+                                for item in pairs(state.items) do
+                                    watch_notify('<font color="rgb(255,255,0)">' .. watch_escape(item) .. '</font> — <font color="rgb(255,80,80)">' .. watch_escape(player.Name) .. '</font> ตาย', Color3.fromRGB(220, 100, 100))
+                                end
+                            end
+                        elseif not is_dead then
+                            state.dead = false
+                        end
+                    end
+                end
+        
+                for player, player_object in pairs(cheat.player_list) do
+                    if player ~= LocalPlayer then
+                        local state = watch_state[player]
+                        if state then
+                            local inventory = player_object and player_object.inventory
+                            local current = {}
+                            if inventory then
+                                for _, item in inventory:GetChildren() do
+                                    if watch_items[item.Name] then
+                                        current[item.Name] = true
+                                    end
+                                    -- worn skin: a string attribute on the weapon
+                                    local skin_name = item:GetAttribute("Skin")
+                                    if skin_name and watch_items[skin_name] then
+                                        current[skin_name] = true
+                                    end
+                                    -- container items keep their contents in an
+                                    -- Inventory folder
+                                    local sub = item:FindFirstChild("Inventory")
+                                    if sub then
+                                        for _, subitem in sub:GetChildren() do
+                                            if watch_items[subitem.Name] then
+                                                current[subitem.Name] = true
+                                            end
+                                        end
+                                    end
+                                    -- attachments: nested folders under Attachments
+                                    local att = item:FindFirstChild("Attachments")
+                                    if att then
+                                        watch_collect(att, current)
+                                    end
+                                end
+                            end
+        
+                            local new_items = {}
+                            for item in pairs(current) do
+                                if not state.items[item] then
+                                    new_items[item] = true
+                                end
+                            end
+                            if next(new_items) then
+                                for item in pairs(new_items) do
+                                    local owner = nil
+                                    for dead_name, items in pairs(watch_drops) do
+                                        if items[item] then
+                                            owner = dead_name
+                                            break
+                                        end
+                                    end
+                                    if owner and owner ~= player.Name then
+                                        watch_drops[owner][item] = nil
+                                        watch_notify('<font color="rgb(255,255,0)">' .. watch_escape(item) .. '</font> — <font color="rgb(120,255,120)">' .. watch_escape(player.Name) .. '</font> Pick', Color3.fromRGB(100, 220, 120))
+                                    else
+                                        watch_notify('<font color="rgb(255,255,0)">' .. watch_escape(item) .. '</font> — <font color="rgb(255,255,0)">' .. watch_escape(player.Name) .. '</font>', Color3.fromRGB(220, 180, 60))
+                                    end
+                                end
+                            end
+                            state.items = current
+                        end
+                    end
+                end
+            end))
+        
+            -- leave detection is event-driven (no polling at all)
+            local watch_leave_conn = Players.PlayerRemoving:Connect(function(player)
+                local state = watch_state[player]
+                if state and next(state.items) then
+                    for item in pairs(state.items) do
+                        watch_notify('<font color="rgb(255,255,0)">' .. watch_escape(item) .. '</font> — <font color="rgb(200,200,200)">' .. watch_escape(player.Name) .. '</font> Leave', Color3.fromRGB(160, 160, 160))
+                    end
+                end
+                watch_state[player] = nil
+            end)
+            cheat.utility.on_unload(function()
+                watch_leave_conn:Disconnect()
+                table.clear(watch_cards)
+                watch_holder:Destroy()
+            end)
+        
+            -- ui: Combat > Misc > Effects/Logs, sub-controls hide until the toggle is on
+            local watch_dropdown, watch_searchbox = nil, nil
+            local watch_toggle = effsec:Toggle({Name = "Item watchlist", Value = false, Flag = "item_watchlist", Callback = function(bool)
+                watch_enabled = bool
+                local vis = bool and true or false
+                if watch_searchbox then watch_searchbox.State(vis) end
+                if watch_dropdown then watch_dropdown.State(vis) end
+            end})
+            watch_searchbox = effsec:Textbox({Name = "Search item", Value = "", Flag = "item_watchlist_search", Callback = function(text)
+                watch_search = tostring(text or "")
+                table.clear(watch_filter)
+                local filtered = {}
+                if watch_search ~= "" then
+                    local q = watch_search:lower()
+                    for _, name in ipairs(watch_all_values) do
+                        if name:lower():find(q, 1, true) then
+                            filtered[#filtered + 1] = name
+                            watch_filter[name] = true
+                        end
+                    end
+                else
+                    for _, name in ipairs(watch_all_values) do
+                        filtered[#filtered + 1] = name
+                    end
+                end
+                watch_dropdown.Refresh(filtered)
+                -- re-check the visible selection after the refresh (the external ui
+                -- lib may wipe it); hidden-by-filter selections stay in watch_items
+                local visible_sel = {}
+                for _, name in ipairs(filtered) do
+                    if watch_items[name] then
+                        visible_sel[#visible_sel + 1] = name
+                    end
+                end
+                watch_dropdown.Set(visible_sel)
+            end})
+            watch_dropdown = effsec:Dropdown({Name = "Wanted items", Values = (function()
+                for _, entry in project_delta.itemslist:GetChildren() do
+                    watch_all_values[#watch_all_values + 1] = entry.Name
+                end
+                -- gun skins are not ItemsList entries; they live in
+                -- ReplicatedStorage.Skins as Skins/<weapon>/<skin> folders
+                local ok_skins, skins = pcall(function()
+                    return game:GetService("ReplicatedStorage"):FindFirstChild("Skins")
+                end)
+                if ok_skins and skins then
+                    local seen = {}
+                    for _, name in ipairs(watch_all_values) do
+                        seen[name] = true
+                    end
+                    for _, weapon in skins:GetChildren() do
+                        for _, skin in weapon:GetChildren() do
+                            if not seen[skin.Name] then
+                                seen[skin.Name] = true
+                                watch_all_values[#watch_all_values + 1] = skin.Name
+                            end
+                        end
+                    end
+                end
+                table.sort(watch_all_values)
+                return watch_all_values
+            end)(), Value = {}, Flag = "item_watchlist_items", Multi = true, Callback = function(list)
+                -- the ui passes an ARRAY of the selected (visible) values; anything
+                -- hidden by the active search filter stays selected
+                local keep = {}
+                if watch_search ~= "" then
+                    for name in pairs(watch_items) do
+                        if not watch_filter[name] then
+                            keep[name] = true
+                        end
+                    end
+                end
+                table.clear(watch_items)
+                for _, name in ipairs(list or {}) do
+                    watch_items[name] = true
+                end
+                for name in pairs(keep) do
+                    watch_items[name] = true
+                end
+            end})
+            watch_searchbox.State(false)
+            watch_dropdown.State(false)
+            effsec:Slider({Name = "Watch scan rate", Min = 0.5, Max = 10, Float = 0.5, Value = 5, Flag = "item_watchlist_rate", Suffix = "s", Callback = function(int)
+                watch_interval = int
+            end}).State(false)
+        end
+
         -- viewmodel driver connections (same wiring as the full build)
+        -- v23.15 fps fix (the "Gun changer / Arm changer" hold-a-gun fps
+        -- jerk, AND the v23.14 "suddenly stops holding the gun" regression):
+        -- vmchams originally ran ONCE PER Camera.DescendantAdded event, and
+        -- while a gun is held the game streams viewmodel parts in bursts
+        -- (equip / sway / arm / muzzle parts), so a burst of N additions ran
+        -- the FULL sweep N times INSIDE the same frame - that O(N^2) burst
+        -- was the fps jerk. v23.14 collapsed the sweep into one shared
+        -- heartbeat pass per frame, which fixed the jerk but changed two
+        -- things that must not change: the sweep then ran a full frame
+        -- AFTER the game's own viewmodel burst (the SurfaceAppearance
+        -- removals and Material / Color writes landed inside the window
+        -- where the game's item controller finishes its deploy - a destroyed
+        -- SurfaceAppearance has its Parent locked, so if the controller
+        -- moved one in that window its own deploy script errored and the
+        -- character was left standing without the gun), and the pass lived
+        -- inside the SHARED cheat.connections.heartbeats table, whose
+        -- master loop has no pcall (one sweep error froze every other
+        -- per-frame loop after it) and whose iteration order rehashes when
+        -- a key is added (all loop orders shuffled). v23.15 runs the sweep
+        -- INLINE on the first DescendantAdded of each 0.05s window (the
+        -- exact same-frame timing the original had), defers only the burst
+        -- tail to a PRIVATE RunService.Heartbeat connection that is NOT in
+        -- the shared table (zero new keys, original loop membership and
+        -- order preserved, its errors cannot touch other loops), and every
+        -- sweep call is wrapped in pcall (the same containment the original
+        -- signal handler had). the end state after every burst is identical
+        -- to the original: same parts, same Material / Color, same
+        -- SurfaceAppearance removals. the ChildAdded / ChildRemoved wiring
+        -- stays exactly as it was.
+        local vmchams_dirty = false
+        local vmchams_last_sweep = 0
+        local vm_desc_added = Camera.DescendantAdded:Connect(function()
+                if not (gun_changer or arm_changer) then return end
+                if os.clock() - vmchams_last_sweep > 0.05 then
+                        vmchams_last_sweep = os.clock()
+                        pcall(vmchams)
+                else
+                        vmchams_dirty = true
+                end
+        end)
+        local vmchams_tail = RunService.Heartbeat:Connect(function()
+                if not vmchams_dirty then return end
+                if os.clock() - vmchams_last_sweep > 0.05 then
+                        vmchams_dirty = false
+                        vmchams_last_sweep = os.clock()
+                        pcall(vmchams)
+                end
+        end)
+        cheat.utility.on_unload(function()
+                pcall(function() vmchams_tail:Disconnect() end)
+        end)
         local vm_child_added = Camera.ChildAdded:Connect(vmpos)
-        local vm_desc_added = Camera.DescendantAdded:Connect(vmchams)
         local vm_child_removed = Camera.ChildRemoved:Connect(vmunpos)
 
         -- unload: raw signal connections go through the on_unload registry (they

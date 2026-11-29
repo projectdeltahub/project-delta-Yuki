@@ -1,3 +1,33 @@
+-- moneyblox | v23.25 (fps idle fix round 2 - every function keeps working exactly like before):
+--   * the __namecall hook built an args table for EVERY method call in the game
+--     (namecall fires thousands of times per frame) - pure GC churn even with
+--     every feature off. the table is now built lazily, only inside the branches
+--     that actually read or rewrite the arguments; all other paths pass the call
+--     straight through with the vararg. no branch condition, mutation or return
+--     value changed.
+--   * the thirdperson neck/limb loop ran 60Hz for the WHOLE character lifetime
+--     even with thirdperson off: 8-10 instance lookups + 4-5 Motor6D C0 writes
+--     every tick, and once the lerps converged on the default C0s it kept
+--     rewriting the SAME values forever. the lookups are now cached and
+--     re-validated each tick (name + parent, exactly what the old FindFirstChild
+--     matched), C0 writes are skipped when the lerped value is identical, and
+--     the Character:GetChildren() item walk is cached and kept fresh through
+--     ChildAdded / ChildRemoved + per-tick re-validation. every branch, every
+--     angle and every written value is unchanged.
+--   * item / corpse ESP used to pay a full WorldToViewportPoint per object per
+--     frame BEFORE the distance check - with item ESP on (default) and dist_check
+--     on (default), every far item burned a full screen projection just to be
+--     hidden. the cheap 3d distance check now runs first; the end state per item
+--     per frame is identical (hidden stays hidden, shown stays shown).
+--   * idle guards on the remaining every-frame paths: the underground desync
+--     heartbeat re-resolved Humanoid / HumanoidRootPart / Head every frame even
+--     with underground off (now only on character change / gate on), the
+--     underground resolver renderstepped did the same (now returns before the
+--     lookups while inactive and nothing is pending), and the desync
+--     visualization wireframe called Clear() every frame even when nothing was
+--     drawn (now cleared once, exactly when the last drawn lines need wiping).
+--   * nothing else changed: aimbot / silent aim / ESP / skins / loot / movement
+--     / knife pass all keep their exact previous behaviour and timing.
 -- moneyblox | v23.24 (knife skin ROOT fix - the default knife can never stick again):
 --   * FIX "มีดบัค" for real this time. the surviving default-knife report had a
 --     structural cause the v23.21-23 fixes never addressed: the skin pass looked
@@ -4517,6 +4547,18 @@ LPH_NO_VIRTUALIZE(function()
                         end
 
                         local corpse_position = main_part.Position
+
+                        -- v23.25 fps fix: the cheap 3d distance check now runs
+                        -- BEFORE the screen projection - every corpse beyond the
+                        -- distance (and dist_check on) used to pay a full
+                        -- WorldToViewportPoint per frame just to be hidden. the
+                        -- end state per corpse per frame is identical: hidden
+                        -- stays hidden, shown stays shown.
+                        local corpse_distance = (camera_position - corpse_position).Magnitude
+                        if (dist_check) and (corpse_distance > max_distance) then
+                                return plr:togglevis(false)
+                        end
+
                         local screen_pos, on_screen = _WorldToViewportPoint(Camera, corpse_position)
 
                         if not on_screen then
@@ -4524,12 +4566,6 @@ LPH_NO_VIRTUALIZE(function()
                         end
 
                         screen_pos = _Vector2new(screen_pos.X, screen_pos.Y)
-
-                        local corpse_distance = (camera_position - corpse_position).Magnitude
-
-                        if (dist_check) and (corpse_distance > max_distance) then
-                                return plr:togglevis(false)
-                        end
 
                         plr:togglevis(true)
 
@@ -4681,6 +4717,19 @@ LPH_NO_VIRTUALIZE(function()
                         end
 
                         local item_position = main_part.Position
+
+                        -- v23.25 fps fix: the cheap 3d distance check now runs
+                        -- BEFORE the screen projection - with item ESP + dist_check
+                        -- on (the defaults) every dropped item beyond the radius
+                        -- used to pay a full WorldToViewportPoint per frame just to
+                        -- be hidden; on a loot-heavy map that was hundreds of
+                        -- projections per frame. the end state per item per frame
+                        -- is identical: hidden stays hidden, shown stays shown.
+                        local item_distance = (camera_position - item_position).Magnitude
+                        if (dist_check) and (item_distance > max_distance) then
+                                return plr:togglevis(false)
+                        end
+
                         local screen_pos, on_screen = _WorldToViewportPoint(Camera, item_position)
 
                         if not on_screen then
@@ -4688,12 +4737,6 @@ LPH_NO_VIRTUALIZE(function()
                         end
 
                         screen_pos = _Vector2new(screen_pos.X, screen_pos.Y)
-
-                        local item_distance = (camera_position - item_position).Magnitude
-
-                        if (dist_check) and (item_distance > max_distance) then
-                                return plr:togglevis(false)
-                        end
 
                         plr:togglevis(true)
 
@@ -6018,6 +6061,12 @@ do
                 ug_sit_toggle.State(false)
                 cheat.utility.new_renderstepped(function()
                         local active = ugres_on and ugres_key
+                        -- v23.25 fps fix (idle guard): with the resolver off (and
+                        -- nothing saved to restore) the three character lookups
+                        -- below ran every frame for nothing - return before them.
+                        -- an active resolver or a pending restore still resolves
+                        -- everything exactly like before.
+                        if not active and not ugres_saved then return end
                         local char = LocalPlayer.Character
                         local hrp = char and _FindFirstChild(char, "HumanoidRootPart")
                         local hum = char and _FindFirstChildOfClass(char, "Humanoid")
@@ -10708,28 +10757,108 @@ do
                 local RightShoulderDefaultC0 = CFrame.new(1, 0.5, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1)
                 local LeftShoulderDefaultC0 = CFrame.new(-1, 0.5, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1)
 
+                -- v23.25 fps fix: this loop used to re-resolve 8-10 instances
+                -- (Head / Humanoid / rig parts / joints / LookAt) and rewrite 4-5
+                -- Motor6D C0s EVERY tick, 60Hz for the whole character lifetime,
+                -- even with thirdperson fully off - all angles are 0 then, the
+                -- lerps converge on the default C0s within ~1s and the loop kept
+                -- rewriting the SAME values forever. the math and every branch
+                -- below are untouched; only:
+                --   * the instance lookups are cached and re-validated each tick
+                --     (name + parent - exactly what the old FindFirstChild calls
+                --     matched: a destroyed / renamed / re-parented part is
+                --     re-found the same tick the old code would have found it)
+                --   * a C0 write is skipped when the lerped value is identical to
+                --     the current one (a no-op write vs a skipped write - the end
+                --     state on the joint is byte-identical)
+                --   * the Character:GetChildren() item walk is cached and kept
+                --     fresh through Character.ChildAdded / ChildRemoved (an
+                --     equipped item model is a direct Character child, so the
+                --     signals cover exactly the moments the walk result can
+                --     change) + per-tick re-validation; an empty result retries
+                --     every tick like the old walk did while the item streams in
                 local update_neck_loop = function(Character)
+                        local c_head, c_hum, c_torso, c_rua, c_lua
+                        local c_waist, c_neck, c_rs, c_ls, c_lookat
+                        local item_walk, item_walk_dirty = nil, true
+                        local item_child_added = Character.ChildAdded:Connect(function()
+                                item_walk_dirty = true
+                        end)
+                        local item_child_removed = Character.ChildRemoved:Connect(function()
+                                item_walk_dirty = true
+                        end)
                         while Character and LocalPlayer.Character == Character do
                                 local Delta, Head
-                                repeat
+                                if c_head and c_head.Name == "Head" and c_head.Parent == Character then
+                                        Head = c_head
                                         Delta = task.wait(1/60) / 0.2
-                                        Head = _FindFirstChild(Character, "Head")
-                                until Head
-                                local Humanoid = _FindFirstChild(Character, "Humanoid")
+                                else
+                                        repeat
+                                                Delta = task.wait(1/60) / 0.2
+                                                c_head = _FindFirstChild(Character, "Head")
+                                        until c_head
+                                        Head = c_head
+                                end
+                                if c_hum and c_hum.Name == "Humanoid" and c_hum.Parent == Character then
+                                        -- cached, still the first Humanoid child: reuse
+                                else
+                                        c_hum = _FindFirstChild(Character, "Humanoid")
+                                end
+                                local Humanoid = c_hum
                                 if not (Humanoid and Humanoid.Health ~= 0) then
                                         continue
                                 end
-                                local UpperTorso        = _FindFirstChild(Character, "UpperTorso")
-                                local RightUpperArm = _FindFirstChild(Character, "RightUpperArm")
-                                local LeftUpperArm  = _FindFirstChild(Character, "LeftUpperArm")
+                                if c_torso and c_torso.Name == "UpperTorso" and c_torso.Parent == Character then
+                                        -- cached: reuse
+                                else
+                                        c_torso = _FindFirstChild(Character, "UpperTorso")
+                                end
+                                if c_rua and c_rua.Name == "RightUpperArm" and c_rua.Parent == Character then
+                                        -- cached: reuse
+                                else
+                                        c_rua = _FindFirstChild(Character, "RightUpperArm")
+                                end
+                                if c_lua and c_lua.Name == "LeftUpperArm" and c_lua.Parent == Character then
+                                        -- cached: reuse
+                                else
+                                        c_lua = _FindFirstChild(Character, "LeftUpperArm")
+                                end
+                                local UpperTorso        = c_torso
+                                local RightUpperArm = c_rua
+                                local LeftUpperArm  = c_lua
                                 if not (UpperTorso and RightUpperArm and LeftUpperArm) then continue end
-                                local Waist              = _FindFirstChild(UpperTorso, "Waist")
-                                local Neck                = _FindFirstChild(Head, "Neck")
-                                local RightShoulder = _FindFirstChild(RightUpperArm, "RightShoulder")
-                                local LeftShoulder  = _FindFirstChild(LeftUpperArm, "LeftShoulder")
+                                if c_waist and c_waist.Name == "Waist" and c_waist.Parent == UpperTorso then
+                                        -- cached: reuse
+                                else
+                                        c_waist = _FindFirstChild(UpperTorso, "Waist")
+                                end
+                                if c_neck and c_neck.Name == "Neck" and c_neck.Parent == Head then
+                                        -- cached: reuse
+                                else
+                                        c_neck = _FindFirstChild(Head, "Neck")
+                                end
+                                if c_rs and c_rs.Name == "RightShoulder" and c_rs.Parent == RightUpperArm then
+                                        -- cached: reuse
+                                else
+                                        c_rs = _FindFirstChild(RightUpperArm, "RightShoulder")
+                                end
+                                if c_ls and c_ls.Name == "LeftShoulder" and c_ls.Parent == LeftUpperArm then
+                                        -- cached: reuse
+                                else
+                                        c_ls = _FindFirstChild(LeftUpperArm, "LeftShoulder")
+                                end
+                                local Waist              = c_waist
+                                local Neck                = c_neck
+                                local RightShoulder = c_rs
+                                local LeftShoulder  = c_ls
                                 if not (Waist and Neck and RightShoulder and LeftShoulder) then continue end
 
-                                local LookAt = _FindFirstChild(Character, "LookAt")
+                                if c_lookat and c_lookat.Name == "LookAt" and c_lookat.Parent == Character then
+                                        -- cached: reuse
+                                else
+                                        c_lookat = _FindFirstChild(Character, "LookAt")
+                                end
+                                local LookAt = c_lookat
                                 if LookAt then
                                         local NewUpAngle
                                         if LookAt.Value then
@@ -10748,34 +10877,56 @@ do
                                 if Humanoid.SeatPart then
                                         if Humanoid.SeatPart.ClassName == "VehicleSeat" then
                                                 CalculatedCFrame = CFrame.Angles(UpAngle, SideAngle / 3, 0)
-                                                Neck.C0 = Neck.C0:lerp(NeckDefaultC0 * CalculatedCFrame, Delta)
+                                                local new_c0 = Neck.C0:lerp(NeckDefaultC0 * CalculatedCFrame, Delta)
+                                                if new_c0 ~= Neck.C0 then Neck.C0 = new_c0 end
                                         else
                                                 CalculatedCFrame = CFrame.Angles(UpAngle, SideAngle / 4, 0)
-                                                Waist.C0 = Waist.C0:lerp(WaistDefaultC0 * CFrame.Angles(UpAngle / 4, SideAngle / 3, 0), Delta)
-                                                Neck.C0 = Neck.C0:lerp(NeckDefaultC0 * CalculatedCFrame, Delta)
-                                                RightShoulder.C0 = RightShoulder.C0:lerp(RightShoulderDefaultC0 * CalculatedCFrame, Delta)
-                                                LeftShoulder.C0 = LeftShoulder.C0:lerp(LeftShoulderDefaultC0 * CalculatedCFrame, Delta)
+                                                local new_c0 = Waist.C0:lerp(WaistDefaultC0 * CFrame.Angles(UpAngle / 4, SideAngle / 3, 0), Delta)
+                                                if new_c0 ~= Waist.C0 then Waist.C0 = new_c0 end
+                                                new_c0 = Neck.C0:lerp(NeckDefaultC0 * CalculatedCFrame, Delta)
+                                                if new_c0 ~= Neck.C0 then Neck.C0 = new_c0 end
+                                                new_c0 = RightShoulder.C0:lerp(RightShoulderDefaultC0 * CalculatedCFrame, Delta)
+                                                if new_c0 ~= RightShoulder.C0 then RightShoulder.C0 = new_c0 end
+                                                new_c0 = LeftShoulder.C0:lerp(LeftShoulderDefaultC0 * CalculatedCFrame, Delta)
+                                                if new_c0 ~= LeftShoulder.C0 then LeftShoulder.C0 = new_c0 end
                                         end
                                 elseif HeadSideAngle == 0 then
                                         CalculatedCFrame = CFrame.Angles(UpAngle, 0, 0)
-                                        Waist.C0 = Waist.C0:lerp(WaistDefaultC0 * CalculatedCFrame, Delta)
-                                        Neck.C0 = Neck.C0:lerp(NeckDefaultC0 * CalculatedCFrame, Delta)
-                                        RightShoulder.C0 = RightShoulder.C0:lerp(RightShoulderDefaultC0 * CalculatedCFrame, Delta)
-                                        LeftShoulder.C0 = LeftShoulder.C0:lerp(LeftShoulderDefaultC0 * CalculatedCFrame, Delta)
+                                        local new_c0 = Waist.C0:lerp(WaistDefaultC0 * CalculatedCFrame, Delta)
+                                        if new_c0 ~= Waist.C0 then Waist.C0 = new_c0 end
+                                        new_c0 = Neck.C0:lerp(NeckDefaultC0 * CalculatedCFrame, Delta)
+                                        if new_c0 ~= Neck.C0 then Neck.C0 = new_c0 end
+                                        new_c0 = RightShoulder.C0:lerp(RightShoulderDefaultC0 * CalculatedCFrame, Delta)
+                                        if new_c0 ~= RightShoulder.C0 then RightShoulder.C0 = new_c0 end
+                                        new_c0 = LeftShoulder.C0:lerp(LeftShoulderDefaultC0 * CalculatedCFrame, Delta)
+                                        if new_c0 ~= LeftShoulder.C0 then LeftShoulder.C0 = new_c0 end
                                 else
-                                        Neck.C0 = Neck.C0:lerp(NeckDefaultC0 * CFrame.Angles(HeadUpAngle, HeadSideAngle, 0), Delta)
+                                        local new_c0 = Neck.C0:lerp(NeckDefaultC0 * CFrame.Angles(HeadUpAngle, HeadSideAngle, 0), Delta)
+                                        if new_c0 ~= Neck.C0 then Neck.C0 = new_c0 end
                                 end
                                 if CalculatedCFrame then
-                                        for _, part in Character:GetChildren() do
-                                                if part.ClassName == "Model" and part:FindFirstChild("ItemRoot") then
-                                                        local Motor6D = part.ItemRoot:FindFirstChild("Motor6D")
+                                        if item_walk_dirty or not item_walk or #item_walk == 0 then
+                                                item_walk = {}
+                                                for _, part in Character:GetChildren() do
+                                                        if part.ClassName == "Model" and part:FindFirstChild("ItemRoot") then
+                                                                item_walk[#item_walk + 1] = part.ItemRoot
+                                                        end
+                                                end
+                                                item_walk_dirty = false
+                                        end
+                                        for _, item_root in item_walk do
+                                                if item_root.Parent and item_root.Parent.Parent == Character and item_root.Name == "ItemRoot" then
+                                                        local Motor6D = item_root:FindFirstChild("Motor6D")
                                                         if Motor6D then
-                                                                Motor6D.C0 = Motor6D.C0:lerp(CFrame.new(0, 0, -UpAngle * 0.5) * CalculatedCFrame, Delta)
+                                                                local new_c0 = Motor6D.C0:lerp(CFrame.new(0, 0, -UpAngle * 0.5) * CalculatedCFrame, Delta)
+                                                                if new_c0 ~= Motor6D.C0 then Motor6D.C0 = new_c0 end
                                                         end
                                                 end
                                         end
                                 end
                         end
+                        pcall(function() item_child_added:Disconnect() end)
+                        pcall(function() item_child_removed:Disconnect() end)
                 end
 
                 if LocalPlayer.Character then task.spawn(update_neck_loop, LocalPlayer.Character) end
@@ -11946,14 +12097,31 @@ desync_x_rotate, desync_y_rotate, desync_z_rotate = math.rad(6 * 18), math.rad(1
                 ug_legs_restore()
         end)
 
+        -- v23.25 fps fix: with underground off this heartbeat used to re-resolve
+        -- Humanoid / HumanoidRootPart / Head EVERY frame. the hrp / head upvalues
+        -- are only read by the __index CFrame hook while the underground gate
+        -- (desync_enabled and desync_enabled_key) is on, and the gate always takes
+        -- the full refresh below, so while it is off the lookups run only when the
+        -- character instance actually changed (spawn / respawn) or the previous
+        -- lookups came back incomplete (parts still streaming in) - the upvalues
+        -- stay exactly as current as the every-frame refresh kept them.
+        local desync_last_character = nil
         RunService.Heartbeat:Connect(LPH_NO_VIRTUALIZE(function()
                 replicated_hrp_cframe = nil
 
                 character = LocalPlayer.Character
                 if not character then return end
-                humanoid = _FindFirstChildOfClass(character, "Humanoid")
-                hrp = _FindFirstChild(character, "HumanoidRootPart")
-                head = _FindFirstChild(character, "Head")
+
+                if desync_enabled and desync_enabled_key then
+                        humanoid = _FindFirstChildOfClass(character, "Humanoid")
+                        hrp = _FindFirstChild(character, "HumanoidRootPart")
+                        head = _FindFirstChild(character, "Head")
+                elseif character ~= desync_last_character or not (humanoid and hrp and head) then
+                        desync_last_character = character
+                        humanoid = _FindFirstChildOfClass(character, "Humanoid")
+                        hrp = _FindFirstChild(character, "HumanoidRootPart")
+                        head = _FindFirstChild(character, "Head")
+                end
 
                 if not (humanoid and hrp) then return end
                 if not (desync_enabled and desync_enabled_key) then
@@ -12074,15 +12242,25 @@ desync_x_rotate, desync_y_rotate, desync_z_rotate = math.rad(6 * 18), math.rad(1
                 return valid_parts[name]
         end
 
+        -- v23.25 fps fix: Clear() used to run EVERY frame even with the
+        -- visualization off - a per-frame adornment call for nothing. the clear
+        -- now runs only when the previous frame actually drew lines (the drawn
+        -- flag), so the wireframe is wiped exactly once on every path that stops
+        -- drawing it, and cleared-before-redraw behaves exactly like before.
+        local wireframe_drawn = false
+        local function wireframe_clear()
+                if wireframe_drawn then
+                        main_wireframe:Clear()
+                        wireframe_drawn = false
+                end
+        end
         cheat.utility.new_renderstepped(LPH_NO_VIRTUALIZE(function(delta)
-                main_wireframe:Clear()
-
-                if not (desync_visualize) then return end
-                if not (desync_enabled and desync_enabled_key) then return end
-                if not (replicated_hrp_cframe) then return end
+                if not (desync_visualize) then wireframe_clear() return end
+                if not (desync_enabled and desync_enabled_key) then wireframe_clear() return end
+                if not (replicated_hrp_cframe) then wireframe_clear() return end
 
                 local character = LocalPlayer.Character
-                if not (character) then return end
+                if not (character) then wireframe_clear() return end
 
                 local parts = table.create(15)
                 local c = 0
@@ -12092,7 +12270,7 @@ desync_x_rotate, desync_y_rotate, desync_z_rotate = math.rad(6 * 18), math.rad(1
                                 parts[c] = {v.CFrame, v.Size}
                         end
                 end
-                if c == 0 then return end
+                if c == 0 then wireframe_clear() return end
 
                 local points = table.create(24 * c)
                 c = 0
@@ -12105,7 +12283,9 @@ desync_x_rotate, desync_y_rotate, desync_z_rotate = math.rad(6 * 18), math.rad(1
                         end
                 end
 
+                if wireframe_drawn then main_wireframe:Clear() end -- replace last frame's lines
                 main_wireframe:AddLines(points)
+                wireframe_drawn = true
         end))
 end
 
@@ -13679,7 +13859,14 @@ do
         end)))
 
         local __namecall; __namecall = hookmetamethod(game, "__namecall", newcclosure(LPH_NO_VIRTUALIZE(function(self, ...)
-                local args = {...}
+                -- v23.25 fps fix: the hook used to build an args table for EVERY
+                -- method call in the game (namecall fires thousands of times per
+                -- frame) - a table allocation per call, pure GC churn even with
+                -- every feature off. the args table is now built lazily, ONLY
+                -- inside the branches that actually read or rewrite the
+                -- arguments; every other path passes the call straight through
+                -- with the vararg exactly like before. no branch condition,
+                -- mutation or return value changed.
                 local method = getnamecallmethod()
 
                 if method == "FireServer" and self.Name == "Trap" and Library.Flags["misc_remove_mines"] then
@@ -13687,10 +13874,10 @@ do
                 end
 
                 if method == "Raycast" and cheat.ignore_water and self == workspace then
-                        local ray_args = {...}
-                        if ray_args[3] then
-                                ray_args[3].IgnoreWater = true
-                                return __namecall(self, unpack(ray_args))
+                        local args = {...}
+                        if args[3] then
+                                args[3].IgnoreWater = true
+                                return __namecall(self, unpack(args))
                         end
                 end
                 if method == "Raycast" and aimbot_mode == "Silent" then
@@ -13711,6 +13898,7 @@ do
                         -- redirect-only path let the real raycast run, which is
                         -- why the bullet visibly left the line. the traceback
                         -- guard stays, so ONLY Bullet module rays are touched.
+                        local args = {...}
                         local origin = args[1]
                         local manip_origin = cheat.manip_active_origin
                         if manip_origin and cheat.manip_active_part ~= target_part then
@@ -13730,9 +13918,12 @@ do
                                 Distance = direction.Magnitude
                         }
                 end
-                if self == TweenService and method == "Create" and args[1] == Camera and (zoom and zoom_key or fov_changer) then
-                        args[3]["FieldOfView"] = nil
-                        return __namecall(self, unpack(args))
+                if self == TweenService and method == "Create" and (zoom and zoom_key or fov_changer) then
+                        local args = {...}
+                        if args[1] == Camera then
+                                args[3]["FieldOfView"] = nil
+                                return __namecall(self, unpack(args))
+                        end
                 end
                 if method == "Play" and self.ClassName == "AnimationTrack" then
                         local name = self.Name
@@ -13742,11 +13933,8 @@ do
                                 return
                         end
                 end
-                if method == "GetAttribute" then
-                        local attribute = args[1]
-                        if attribute == "AccuracyDeviation" and no_spread then
-                                return 0
-                        end
+                if method == "GetAttribute" and no_spread and (select(1, ...)) == "AccuracyDeviation" then
+                        return 0
                 end
                 if method == "InvokeServer" then
                         local remote_name = self.Name
@@ -13754,6 +13942,7 @@ do
                                 return nil
                         end
                         if remote_name == "FireProjectile" and aimbot_mode == "Silent" then
+                                local args = {...}
                                 local r = table.create(3)
                                 r[1] = args[2]
                                 r[2] = args[3]
@@ -13777,6 +13966,7 @@ do
                                 if debugtraceback():find("CharacterController") then
                                         return coroutine.yield()
                                 end
+                                local args = {...}
                                 if aimbot_mode == "Silent" then
                                         args[4] = bullet_infos[args[3]][2] + 5
                                 end
@@ -13804,6 +13994,7 @@ do
                                 return __namecall(self, unpack(args))
                         end
                         if remote_name == "UpdateTilt" and antiaim and antiaim_pitch then
+                                local args = {...}
                                 args[1] = antiaim_pitch_value
                                 args[2] = 0
                                 args[3] = nil

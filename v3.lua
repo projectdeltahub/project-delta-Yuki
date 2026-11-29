@@ -1,3 +1,112 @@
+-- moneyblox | v23.19 (pin.reta corner shoot + manipulation ported, per request):
+--   * "Corner shoot" (the pin.reta V2 Hitscan solver) and fixed-point
+--     manipulation are now IN this build, ported per request: when the
+--     silent-aim target is NOT visible (behind a wall / in cover), the
+--     solver looks for the nearest ray-validated origin around the target
+--     where a shot CAN hit, and the bullet then SPAWNS THERE - it pops out
+--     at the corner / angle where shooting actually works (the exact
+--     "bullet pops out in the corner you can shoot from" behavior from the
+--     reference script) instead of silently stopping on the wall:
+--       - "Manipulation" (the existing Gun mods toggle, previously a dead
+--         flag - now actually wired up): the deterministic fixed offset
+--         catalog from the pin.reta build (3-30 studs from the eye, sorted
+--         nearest-first, optional underground points down to -12), every
+--         candidate ray-checked candidate -> body must hit the character.
+--       - "Corner shoot" (Combat > Misc, next to Silent auto-shoot): the
+--         target-relative offset grid scaled by a range slider (1-8 studs);
+--         every candidate is double-validated: eye -> candidate must be
+--         CLEAR and candidate -> body must hit the character.
+--     both run in the aimbot scan loop throttled to 20 Hz (the same cadence
+--     pin.reta scans at), publish through cheat.manip_active_origin /
+--     cheat.manip_active_part, and Silent auto-shoot now also fires when an
+--     invisible target has a solved origin. the bullet tracers start at the
+--     corner origin too (same as pin.reta).
+--   * new controls (built at the very END of the ui build, after the knife
+--     swapper, so no existing element id shifts): "Corner shoot" toggle +
+--     "Corner shoot range" (1-8 studs) + "Corner shoot multiscan" +
+--     "Manipulation offset" (1-50 studs) + "Manipulation underground points"
+--     + "Manipulation multiscan" - all dependents hidden until their parent
+--     toggle is on through the same State() mechanism the other sections
+--     use. the 6 new flags did not exist before, so old configs load
+--     exactly as before (LoadConfig skips unknown flags).
+--   * the v23.18 autoload settle check now waits for "manip_multiscan" (the
+--     new LAST element created in the build) instead of "knife_scale",
+--     keeping the "last flag exists = whole ui exists" invariant true.
+--     GetConfig embeds _build = "moneyblox v23.19".
+--   * unload safe: the solvers create no instances and only run while their
+--     toggles are on; nothing else was touched - same features, same element
+--     ids, same behavior; configs saved by older builds still load.
+-- moneyblox | v23.18 (pin.reta bullet tracers ported + curved bullets + knife skin swapper, per request):
+--   * "Bullet tracers" got the pin.reta V2 tracer styles, ported from that
+--     build (same functions, same pooling / tween / fade timing): "Tracer 1" =
+--     the old straight make_beam line (unchanged), "Tracer 2" = the straight
+--     neon core + pulsing texture beam pair, "Tracer 2 (bend)" = THE CURVED
+--     BULLET TRACER from the clip - a 10 segment quadratic Bezier arc with a
+--     random 3D bend direction (12-40 studs offset scaled by distance), one
+--     solid neon core beam + one outer pulsing texture beam per segment,
+--     "Dark Beam Lines" = the pooled traveling-endpoint textured beam, and
+--     "Beam" = the single wide textured beam with the speed tween. with
+--     Silent aim active the tracer now ends ON the target part (like
+--     pin.reta / the clip) instead of 3300 studs into the sky.
+--   * new controls live in Combat > Misc > Effects/Logs, built at the very
+--     END of the ui build (same rule as every appended feature, so no
+--     existing element id shifts): "Tracer style" dropdown + "Tracer pulse
+--     color" colorpicker + "Tracer thickness" (0.1-10) / "Tracer lifetime"
+--     (0.1-5) sliders, all four hidden until "Bullet tracers" is on through
+--     the same State() mechanism the other sections use. defaults match the
+--     clip: Tracer 2 (bend), pink tracer (255,170,232) + hot pink pulse
+--     (255,41,123), 0.5 thickness, 1s lifetime.
+--   * unload safe: the fade loops run through cheat.utility.new_renderstepped
+--     (Unload stops them), every tracer folder is registered for cleanup and
+--     the Dark Beam Lines pool is destroyed on unload, so unload returns the
+--     world to vanilla. the existing bullet_tracers / bullet_tracers_color
+--     flags keep their exact meaning, and the 4 new flags
+--     (bullet_tracers_style / bullet_tracers_color2 / bullet_tracers_thickness /
+--     bullet_tracers_lifetime) did not exist before, so old configs load
+--     exactly as before (LoadConfig skips unknown flags).
+--   * NEW "Knife skin swapper" (the pin.reta V2 melee skin swapper, ported
+--     per request): Visuals > Misc > Local gets a "Knife skin" dropdown (the
+--     pin.reta melee list, extended with whatever melee entries this game's
+--     ItemsList carries) + a "Knife scale" slider (0.5x-3x). picking a skin
+--     re-points the melee ObjectValues in the local inventory to that melee
+--     item (native swap - full animations / model / mesh / textures / icons),
+--     and a 0.2s viewmodel pass hides the default knife parts and welds the
+--     picked ItemsListModels model into the viewmodel Item, scaled.
+--     switching back to "None" / respawning / unloading restores the original
+--     refs and destroys the cloned containers. idle cost is zero: the pass
+--     early-outs while "None" is picked and nothing needs cleaning. the 2 new
+--     flags (knife_skin / knife_scale) did not exist before, so old configs
+--     load exactly as before.
+--   * the v22.8 autoload settle check now waits for "knife_scale" (the new
+--     LAST element created in the build) instead of "item_watchlist_rate",
+--     keeping the "last flag exists = whole ui exists" invariant true.
+--     GetConfig embeds _build = "moneyblox v23.18".
+--   * nothing else was touched: same features, same element ids, same
+--     behavior; configs saved by older builds still load.
+-- moneyblox | v23.17 (tp kill / silent force-hit / Yuki removed entirely, per request):
+--   * "TP kill" is gone: the toggle + keybind + the height / uptime / cooldown
+--     sliders + the face / track toggles, the FOV target finder, the invisible
+--     platform launch / return logic and its renderstepped loop all removed with
+--     it (flags tpkill / tpkill_key / tpkill_height / tpkill_uptime /
+--     tpkill_cooldown / tpkill_face / tpkill_track).
+--   * "Silent force-hit" is gone: the toggle (flag silent_forcehit) and the forced
+--     RaycastResult return branch inside the silent-aim Raycast namecall hook -
+--     the hook's normal re-direction path is untouched and behaves exactly as
+--     before.
+--   * "Yuki" is gone: the toggle + "yuki mode" dropdown (flags swim_override /
+--     swim_mode) and the invisible Jesus-mode water platform in the movement
+--     renderstepped loop (its idle gate now checks speedhack / jumphack /
+--     flyhack / spiderman only). "Ignore water" (flag ignore_water) is a
+--     separate feature and stays; the "Yuki premium" window / watermark branding
+--     strings are ui text, not a function, and stay untouched.
+--   * config safe: configs saved by older builds still load - LoadConfig skips
+--     unknown flags, so any stored tpkill_* / silent_forcehit / swim_* entries
+--     are simply ignored. the autoload settle check still waits for
+--     "item_watchlist_rate", which remains the last flag created. the
+--     moneyblox_N element ids of elements created after the removed ones shift
+--     down (internal show/hide ids only - configs key by flag name, so saved
+--     configs are unaffected). GetConfig embeds _build = "moneyblox v23.17".
+--     nothing else was touched: same features, same behavior.
 -- moneyblox | v23.16 (item watchlist ported from the watchlist build, per request):
 --   * the whole "Item watchlist" feature moves from the watchlist build into
 --     this one, ported verbatim: pick the items you want (type in "Search item"
@@ -2595,7 +2704,7 @@ local Library, Utility = LPH_JIT(function()
                         end
                 end
                 Library.LastSaveSkipped = skipped
-                Config["_build"] = "moneyblox v23.16"
+                Config["_build"] = "moneyblox v23.19"
                 return HttpService:JSONEncode(Config)
         end
 
@@ -4747,6 +4856,433 @@ cheat.make_beam = function(Origin, Position, Color)
         end))
 end
 
+-- ======================================================================
+-- v23.18: pin.reta V2 tracer styles, ported per request (the curved
+-- "Tracer 2 (bend)" from the clip + "Dark Beam Lines" / "Tracer 2" /
+-- "Beam"). state lives in cheat.* fields; the controls that write them are
+-- built at the very END of the ui build (the v23.18 late block at the
+-- bottom of this file). every fade loop runs through
+-- cheat.utility.new_renderstepped so Unload stops it, every workspace
+-- container is registered for unload cleanup and the Dark Beam Lines pool
+-- is destroyed on unload.
+-- ======================================================================
+do
+        local dark_tracer_pool = {
+                parts = {},
+                attachments = {},
+                beams = {},
+        }
+        local dark_tracer_tween_service = game:GetService("TweenService")
+        local live_tracer_containers = {}
+
+        -- defaults match the clip: curved tracer, pink core + hot pink pulse
+        cheat.bullet_tracer_style = "Tracer 2 (bend)"
+        cheat.bullet_tracer_color2 = Color3.fromRGB(255, 41, 123)
+        cheat.bullet_tracer_thickness = 0.5
+        cheat.bullet_tracer_lifetime = 1
+        cheat.bullet_tracer_controls = {}
+
+        cheat.tracer_register = function(folder)
+                live_tracer_containers[folder] = true
+        end
+        cheat.tracer_unregister = function(folder)
+                live_tracer_containers[folder] = nil
+        end
+
+        cheat.utility.on_unload(function()
+                for folder in pairs(live_tracer_containers) do
+                        pcall(function() folder:Destroy() end)
+                end
+                table.clear(live_tracer_containers)
+                for _, pool in pairs(dark_tracer_pool) do
+                        for _, obj in ipairs(pool) do
+                                pcall(function() obj:Destroy() end)
+                        end
+                        table.clear(pool)
+                end
+        end)
+
+        local function take_dark_tracer_object(PoolName, ClassName)
+                local Pool = dark_tracer_pool[PoolName]
+                return (#Pool > 0 and table.remove(Pool)) or Instance.new(ClassName)
+        end
+
+        local function return_dark_tracer_object(PoolName, Object)
+                if not Object then return end
+                Object.Parent = nil
+                table.insert(dark_tracer_pool[PoolName], Object)
+        end
+
+        -- pin.reta "Dark Beam Lines" tracer (adapted from LarpsRost there): the
+        -- endpoint travels from the muzzle to the hit position while the
+        -- textured beam slows, then collapses. pooled instances, tween driven.
+        local function create_dark_beam_lines_tracer(Origin, Position, Color, Thickness, Lifetime)
+                if typeof(Origin) ~= "Vector3" or typeof(Position) ~= "Vector3" then
+                        return
+                end
+
+                task.spawn(function()
+                        local StartPart = take_dark_tracer_object("parts", "Part")
+                        local EndPart = take_dark_tracer_object("parts", "Part")
+                        local StartAttachment = take_dark_tracer_object("attachments", "Attachment")
+                        local EndAttachment = take_dark_tracer_object("attachments", "Attachment")
+                        local Beam = take_dark_tracer_object("beams", "Beam")
+                        local TravelTween, TextureTween
+                        local Recycled = false
+
+                        local function recycle()
+                                if Recycled then return end
+                                Recycled = true
+                                if TravelTween then pcall(function() TravelTween:Cancel() end) end
+                                if TextureTween then pcall(function() TextureTween:Cancel() end) end
+                                Beam.Enabled = false
+                                Beam.Attachment0 = nil
+                                Beam.Attachment1 = nil
+                                StartAttachment.Parent = nil
+                                EndAttachment.Parent = nil
+                                return_dark_tracer_object("beams", Beam)
+                                return_dark_tracer_object("attachments", StartAttachment)
+                                return_dark_tracer_object("attachments", EndAttachment)
+                                return_dark_tracer_object("parts", StartPart)
+                                return_dark_tracer_object("parts", EndPart)
+                        end
+
+                        local Success = pcall(function()
+                                local Parent = workspace:FindFirstChild("NoCollision") or workspace
+                                for _, Part in ipairs({StartPart, EndPart}) do
+                                        Part.Transparency = 1
+                                        Part.Size = Vector3.new(0.05, 0.05, 0.05)
+                                        Part.Anchored = true
+                                        Part.CanCollide = false
+                                        Part.CanTouch = false
+                                        Part.CanQuery = false
+                                        Part.CastShadow = false
+                                        Part.Position = Origin
+                                        Part.Parent = Parent
+                                end
+
+                                StartAttachment.Parent = StartPart
+                                EndAttachment.Parent = EndPart
+
+                                -- The LarpsRost texture already contains the bright pulse knots
+                                -- seen in the reference. A second wide beam washes those knots
+                                -- into a continuous sheet, so keep one narrow textured rail only.
+                                Beam.Name = "DarkBeamLinesTracer"
+                                Beam.Color = ColorSequence.new(Color or Color3.fromRGB(255, 170, 232))
+                                Beam.Enabled = true
+                                Beam.FaceCamera = true
+                                Beam.Attachment0 = StartAttachment
+                                Beam.Attachment1 = EndAttachment
+                                Beam.Width0 = math.max(tonumber(Thickness) or 0.5, 0.05)
+                                Beam.Width1 = Beam.Width0
+                                Beam.Brightness = 8
+                                Beam.LightEmission = 0.25
+                                Beam.LightInfluence = 1
+                                Beam.Texture = "rbxassetid://12781848822"
+                                Beam.TextureLength = 4
+                                Beam.TextureSpeed = 1
+                                Beam.TextureMode = Enum.TextureMode.Static
+                                Beam.Transparency = NumberSequence.new({
+                                        NumberSequenceKeypoint.new(0, 0),
+                                        NumberSequenceKeypoint.new(1, 0),
+                                })
+                                Beam.Segments = 1
+                                Beam.Parent = Parent
+
+                                TravelTween = dark_tracer_tween_service:Create(
+                                        EndPart,
+                                        TweenInfo.new(3, Enum.EasingStyle.Sine, Enum.EasingDirection.Out),
+                                        {Position = Position}
+                                )
+                                TextureTween = dark_tracer_tween_service:Create(
+                                        Beam,
+                                        TweenInfo.new(2, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out),
+                                        {TextureSpeed = 0.5}
+                                )
+                                TravelTween:Play()
+                                TextureTween:Play()
+
+                                task.delay(math.max(tonumber(Lifetime) or 2, 0.05), function()
+                                        local FadeSuccess = pcall(function()
+                                                if Recycled then return end
+                                                if not Beam.Parent then
+                                                        recycle()
+                                                        return
+                                                end
+
+                                                local FadeTween = dark_tracer_tween_service:Create(Beam, TweenInfo.new(1), {
+                                                        Width0 = 0,
+                                                        Width1 = 0,
+                                                        TextureSpeed = 0,
+                                                })
+                                                FadeTween:Play()
+                                                FadeTween.Completed:Wait()
+                                                recycle()
+                                        end)
+                                        if not FadeSuccess then recycle() end
+                                end)
+                        end)
+
+                        if not Success then
+                                recycle()
+                        end
+                end)
+        end
+
+        -- pin.reta "Tracer 2": straight neon core beam + outer pulsing texture
+        -- beam, both faded by the hook's fade loop (quadratic alpha ramp +
+        -- pulsing width on the PulseBeam)
+        local function create_advanced_tracer(Origin, Position, Color1, Color2, Thickness)
+                local Parent = workspace:FindFirstChild("NoCollision") or workspace
+                local folder = Instance.new("Folder")
+                folder.Name = "AdvancedTracer"
+                folder.Parent = Parent
+                live_tracer_containers[folder] = true
+
+                local part1, part2 = Instance.new("Part", folder), Instance.new("Part", folder)
+                part1.Position = Origin; part2.Position = Position
+                part1.Transparency = 1; part2.Transparency = 1
+                part1.CanCollide = false; part2.CanCollide = false
+                part1.Size = Vector3.zero; part2.Size = Vector3.zero
+                part1.Anchored = true; part2.Anchored = true
+                local OriginAttachment = Instance.new("Attachment", part1)
+                local PositionAttachment = Instance.new("Attachment", part2)
+                local colorSeq = ColorSequence.new{ColorSequenceKeypoint.new(0,Color1), ColorSequenceKeypoint.new(0.3,Color2), ColorSequenceKeypoint.new(1,Color2)}
+                local CoreBeam = Instance.new("Beam", folder)
+                CoreBeam.Name = "CoreBeam"
+                CoreBeam.Color = colorSeq
+                CoreBeam.Width0 = Thickness
+                CoreBeam.Width1 = Thickness
+                CoreBeam.Texture = ""
+                CoreBeam.TextureSpeed = 0
+                CoreBeam.LightEmission = 1
+                CoreBeam.LightInfluence = 0
+                CoreBeam.TextureMode = Enum.TextureMode.Stretch
+                CoreBeam.Attachment0 = OriginAttachment
+                CoreBeam.Attachment1 = PositionAttachment
+                CoreBeam.FaceCamera = true
+                CoreBeam.Segments = 1
+                CoreBeam.Transparency = NumberSequence.new(0)
+                local PulseBeam = Instance.new("Beam", folder)
+                PulseBeam.Name = "PulseBeam"
+                PulseBeam.Color = colorSeq
+                PulseBeam.Width0 = Thickness * 0.5
+                PulseBeam.Width1 = Thickness * 0.5
+                PulseBeam.Texture = "rbxassetid://446111271"
+                PulseBeam.TextureSpeed = 0
+                PulseBeam.LightEmission = 1
+                PulseBeam.LightInfluence = 0
+                PulseBeam.TextureMode = Enum.TextureMode.Stretch
+                PulseBeam.Attachment0 = OriginAttachment
+                PulseBeam.Attachment1 = PositionAttachment
+                PulseBeam.FaceCamera = true
+                PulseBeam.Segments = 1
+                PulseBeam.Transparency = NumberSequence.new(0)
+                return {CoreBeam, PulseBeam}, part1, part2, folder
+        end
+
+        -- pin.reta "Tracer 2 (bend)": THE CURVED TRACER - 10 segment quadratic
+        -- Bezier arc with a random 3D bend direction (12-40 studs offset scaled
+        -- by distance), one solid neon core beam + one outer pulsing texture
+        -- beam per segment, pulsing width, quadratic fade.
+        local function create_bent_tracer(Origin, Position, Color1, Color2, Thickness, Lifetime)
+                if typeof(Origin) ~= "Vector3" or typeof(Position) ~= "Vector3" then
+                        return
+                end
+
+                local dir = (Position - Origin)
+                local dist = dir.Magnitude
+                if dist < 0.5 then return end
+
+                local color_start = Color1 or Color3.new(1, 1, 1)
+                local color_end = Color2 or color_start
+                local tracer_thickness = math.max(tonumber(Thickness) or 0.5, 0.1)
+                local duration = math.max(tonumber(Lifetime) or 1, 0.1)
+
+                -- Generate a 100% uniform 360-degree 3D perpendicular direction for the bend
+                local forward = dir.Unit
+                local arbitrary = (math.abs(forward.Y) < 0.99) and Vector3.yAxis or Vector3.xAxis
+                local right = forward:Cross(arbitrary).Unit
+                local up = forward:Cross(right).Unit
+
+                local rand_angle = math.random() * math.pi * 2
+                local bend_dir = (right * math.cos(rand_angle) + up * math.sin(rand_angle)).Unit
+
+                -- Scale offset based on distance: min 12 studs, max 40 studs (at 400m / 1200 studs, capped at 40 beyond 400m)
+                local dist_m = dist / 3
+                local dist_factor = math.clamp(dist_m / 400, 0, 1)
+                local bend_offset_dist = 12 + dist_factor * (40 - 12)
+
+                local control_point = (Origin + Position) * 0.5 + (bend_dir * bend_offset_dist)
+
+                -- Sample 10 quadratic Bezier curve points: P(t) = (1-t)^2 * Origin + 2(1-t)t * Control + t^2 * Position
+                local num_segments = 10
+                local points = {}
+                for i = 0, num_segments do
+                        local t = i / num_segments
+                        local omt = 1 - t
+                        points[#points + 1] = (omt * omt * Origin) + (2 * omt * t * control_point) + (t * t * Position)
+                end
+
+                local Parent = workspace:FindFirstChild("NoCollision") or workspace
+                local folder = Instance.new("Folder")
+                folder.Name = "BentTracer"
+                folder.Parent = Parent
+                live_tracer_containers[folder] = true
+
+                local parts = {}
+                local beams = {}
+
+                for i = 1, #points do
+                        local p = Instance.new("Part")
+                        p.Transparency = 1
+                        p.Size = Vector3.new(0.05, 0.05, 0.05)
+                        p.Anchored = true
+                        p.CanCollide = false
+                        p.CanTouch = false
+                        p.CanQuery = false
+                        p.CastShadow = false
+                        p.Position = points[i]
+                        p.Parent = folder
+                        parts[#parts + 1] = p
+                end
+
+                for i = 1, #points - 1 do
+                        local att0 = Instance.new("Attachment", parts[i])
+                        local att1 = Instance.new("Attachment", parts[i + 1])
+
+                        local t_ratio = i / (#points - 1)
+                        local seg_color = ColorSequence.new(color_start:Lerp(color_end, t_ratio))
+
+                        -- 1. Solid Neon Core Beam (matching Tracer 2 CoreBeam)
+                        local core_beam = Instance.new("Beam")
+                        core_beam.Name = "CoreBeam"
+                        core_beam.Attachment0 = att0
+                        core_beam.Attachment1 = att1
+                        core_beam.FaceCamera = true
+                        core_beam.Width0 = tracer_thickness
+                        core_beam.Width1 = tracer_thickness
+                        core_beam.LightEmission = 1
+                        core_beam.LightInfluence = 0
+                        core_beam.Texture = ""
+                        core_beam.Color = seg_color
+                        core_beam.Segments = 1
+                        core_beam.Transparency = NumberSequence.new(0)
+                        core_beam.Parent = folder
+                        beams[#beams + 1] = core_beam
+
+                        -- 2. Outer Pulsing Texture Beam (matching Tracer 2 PulseBeam)
+                        local pulse_beam = Instance.new("Beam")
+                        pulse_beam.Name = "PulseBeam"
+                        pulse_beam.Attachment0 = att0
+                        pulse_beam.Attachment1 = att1
+                        pulse_beam.FaceCamera = true
+                        pulse_beam.Width0 = tracer_thickness * 1.5
+                        pulse_beam.Width1 = tracer_thickness * 1.5
+                        pulse_beam.LightEmission = 1
+                        pulse_beam.LightInfluence = 0
+                        pulse_beam.Texture = "rbxassetid://446111271"
+                        pulse_beam.TextureSpeed = 8
+                        pulse_beam.TextureLength = 6
+                        pulse_beam.TextureMode = Enum.TextureMode.Wrap
+                        pulse_beam.Color = seg_color
+                        pulse_beam.Segments = 1
+                        pulse_beam.Transparency = NumberSequence.new(0)
+                        pulse_beam.Parent = folder
+                        beams[#beams + 1] = pulse_beam
+                end
+
+                local elapsed = 0
+                local conn; conn = cheat.utility.new_renderstepped(function(delta)
+                        elapsed = elapsed + delta
+                        local alpha = math.clamp((elapsed / duration) ^ 2, 0, 1)
+                        local pulse = (math.sin(elapsed * 20) + 1) / 2
+                        for _, b in ipairs(beams) do
+                                b.Transparency = beam_seq(alpha)
+                                if b.Name == "PulseBeam" then
+                                        b.Width0 = tracer_thickness * (1 + pulse * 0.8)
+                                        b.Width1 = tracer_thickness * (1 + pulse * 0.8)
+                                end
+                        end
+                        if elapsed >= duration then
+                                conn:Disconnect()
+                                live_tracer_containers[folder] = nil
+                                folder:Destroy()
+                        end
+                end)
+        end
+
+        -- pin.reta "Beam": one wide textured beam with the speed tween; cleans
+        -- itself up through task.delay (which runs even after Unload)
+        local function create_beam_style_tracer(Origin, Position, Color, Thickness, Lifetime)
+                if typeof(Origin) ~= "Vector3" or typeof(Position) ~= "Vector3" then
+                        return
+                end
+
+                local Parent = workspace:FindFirstChild("NoCollision") or workspace
+                local width = math.max(tonumber(Thickness) or 0.5, 0.05) * 2
+
+                local StartPart = Instance.new("Part", Parent)
+                local EndPart = Instance.new("Part", Parent)
+                StartPart.Transparency = 1
+                StartPart.Size = Vector3.new(0.05, 0.05, 0.05)
+                StartPart.Anchored = true
+                StartPart.CanCollide = false
+                StartPart.Position = Origin
+
+                EndPart.Transparency = 1
+                EndPart.Size = Vector3.new(0.05, 0.05, 0.05)
+                EndPart.Anchored = true
+                EndPart.CanCollide = false
+                EndPart.Position = Position
+
+                local StartAttachment = Instance.new("Attachment", StartPart)
+                local EndAttachment = Instance.new("Attachment", EndPart)
+
+                local Beam = Instance.new("Beam", Parent)
+                Beam.Color = ColorSequence.new(Color or Color3.new(1, 1, 1))
+                Beam.Enabled = true
+                Beam.FaceCamera = true
+                Beam.Attachment0 = StartAttachment
+                Beam.Attachment1 = EndAttachment
+                Beam.Width0 = width
+                Beam.Width1 = width
+                Beam.LightEmission = 1
+                Beam.LightInfluence = 0
+                Beam.Texture = "rbxassetid://446111271"
+                Beam.TextureLength = 14
+                Beam.TextureSpeed = 12
+                Beam.TextureMode = Enum.TextureMode.Wrap
+
+                task.spawn(function()
+                        task.wait(0.2)
+                        local SpeedTween = TweenInfo.new(2, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out)
+                        local CreatedTween = dark_tracer_tween_service:Create(Beam, SpeedTween, { TextureSpeed = 2 })
+                        CreatedTween:Play()
+                end)
+
+                task.delay(math.max(tonumber(Lifetime) or 1, 0.05), function()
+                        local Tween = dark_tracer_tween_service:Create(Beam, TweenInfo.new(1), {
+                                Width0 = 0,
+                                Width1 = 0,
+                                TextureSpeed = 0,
+                        })
+                        Tween:Play()
+                        Tween.Completed:Wait()
+                        pcall(function()
+                                Beam:Destroy()
+                                StartPart:Destroy()
+                                EndPart:Destroy()
+                        end)
+                end)
+        end
+
+        cheat.create_dark_beam_lines_tracer = create_dark_beam_lines_tracer
+        cheat.create_advanced_tracer = create_advanced_tracer
+        cheat.create_bent_tracer = create_bent_tracer
+        cheat.create_beam_style_tracer = create_beam_style_tracer
+end
+
 cheat.report_list = {}
 do
         local report_list = game:GetService("ReplicatedStorage").ReportList
@@ -5139,7 +5675,6 @@ end)
 local aimbot_mode = "Camera"
 local target_part, target_player, target_character
 cheat.feat = {ac_bypass = true, multibullet = false, hit_chams = false, kill_sound = false, resolver = false, bring_vehicle = false, flashlight_override = false, laser_override = false, manipulation = false, mine_manipulation = false, instant_nade = false, hover_loot = false, spotify = false}
-local silent_forcehit = false
 local instant_reload, instant_equip, instant_aim = false, false, false
 local hit_sound, hit_sound_instance, hit_sound_speed, hit_sound_volume = false, cheat.hitsounds["Bameware"], 1, 1
 local kill_sound, kill_sound_instance, kill_sound_volume, kill_sound_speed = false, cheat.hitsounds["Bameware"], 1, 1
@@ -5333,11 +5868,6 @@ do
                         fov_size = int
                 end})
 
-                mscsec:Toggle({Name = "Silent force-hit", Value = false, Flag = "silent_forcehit", Callback = function(bool)
-                        silent_forcehit = bool
-                end})
-
-
                 local autoshoot_keybind; autoshoot_keybind = mscsec:Toggle({Name = "Silent auto-shoot", Value = false, Flag = "aimbot_autoshoot", Callback = function(bool)
                         autoshoot = bool
                 end}):Keybind({Name = "Auto-shoot", Mode = "Toggle", Value = false, Flag = "aimbot_autoshoot_keybind", Link = "aimbot_autoshoot", Callback = function(bool)
@@ -5348,175 +5878,6 @@ do
                 mscsec:Toggle({Name = "Auto-wall penetration", Value = false, Flag = "silent_autowall", Callback = function(bool)
                         autowall = bool
                 end})
-
-                local tpkill_on, tpkill_height, tpkill_saved, tpkill_target, tpkill_platform, tpkill_cd = false, 200, nil, nil, nil, 0
-                local tpkill_uptime, tpkill_cooldown, tpkill_face, tpkill_track, tpkill_go = 3, 6, false, false, 0
-                local tpkill_toggle
-                local function tpkill_find()
-                        local mouse = UserInputService:GetMouseLocation()
-                        local campos = Camera.CFrame.Position
-                        local fov = cheat.aim_fov or 120
-                        local best_part, best_score = nil, math.huge
-                        for _, player in Players:GetPlayers() do
-                                if player ~= LocalPlayer and player.Character then
-                                        local hum = _FindFirstChildOfClass(player.Character, "Humanoid")
-                                        local part = _FindFirstChild(player.Character, "HumanoidRootPart") or _FindFirstChild(player.Character, "UpperTorso") or _FindFirstChild(player.Character, "Head")
-                                        if hum and hum.Health > 0 and part then
-                                                local sp, on = _WorldToViewportPoint(Camera, part.Position)
-                                                if on then
-                                                        local d = (_Vector2new(sp.X, sp.Y) - mouse).Magnitude
-                                                        if d <= fov then
-                                                                local mdist = (campos - part.Position).Magnitude
-                                                                if mdist < 600 then
-                                                                        local score = d + mdist * 0.4
-                                                                        if score < best_score then
-                                                                                best_score = score
-                                                                                best_part = part
-                                                                        end
-                                                                end
-                                                        end
-                                                end
-                                        end
-                                end
-                        end
-                        return best_part
-                end
-                local function tpkill_launch(tgt, hrp, char)
-                        tpkill_target = tgt
-                        tpkill_saved = hrp.CFrame
-                        tpkill_go = tick()
-                        tpkill_platform = Instance.new("Part")
-                        tpkill_platform.Size = _Vector3new(10, 1, 10)
-                        tpkill_platform.Anchored = true
-                        tpkill_platform.CanCollide = true
-                        tpkill_platform.Transparency = 1
-                        tpkill_platform.Name = "TPKillPlatform"
-                        tpkill_platform.Parent = char
-                        hrp.CFrame = _CFramenew(tgt.Position + _Vector3new(0, tpkill_height, 0)) * (hrp.CFrame - hrp.CFrame.Position)
-                        Library.Notification("TP Kill: Teleported above targeted enemy", 2.5)
-                end
-                local function tpkill_set(state)
-                        if tpkill_on == state then return end
-                        tpkill_on = state
-                        local char = LocalPlayer.Character
-                        local hrp = char and _FindFirstChild(char, "HumanoidRootPart")
-                        if not hrp then return end
-                        if not state then
-                                if tpkill_saved then
-                                        tpkill_cd = tick()
-                                end
-                                if tpkill_saved then
-                                        hrp.CFrame = tpkill_saved + _Vector3new(0, 2, 0)
-                                        tpkill_saved = nil
-                                        tpkill_target = nil
-                                        Library.Notification("TP Kill: Returned to original position", 2.5)
-                                        if tpkill_platform then
-                                                pcall(function() tpkill_platform:Destroy() end)
-                                                tpkill_platform = nil
-                                        end
-                                        local hum = _FindFirstChildOfClass(char, "Humanoid")
-                                        if hum then
-                                                hum:ChangeState(Enum.HumanoidStateType.Landed)
-                                        end
-                                        hrp.AssemblyLinearVelocity = Vector3.zero
-                                end
-                        else
-                                if tick() - tpkill_cd < tpkill_cooldown then
-                                        tpkill_on = false
-                                        tpkill_toggle.Set(false)
-                                        Library.Notification("TP Kill: On cooldown!", 2.5)
-                                        return
-                                end
-                                local tgt = tpkill_find()
-                                if not tgt then
-                                        tpkill_go = tick()
-                                        Library.Notification("TP Kill: Armed, waiting for target in FOV", 2.5)
-                                else
-                                        tpkill_launch(tgt, hrp, char)
-                                end
-                        end
-                end
-                local tpkill_height_slider, tpkill_uptime_slider, tpkill_cd_slider, tpkill_face_toggle, tpkill_track_toggle = nil, nil, nil, nil, nil
-                local function tpkill_refresh()
-                        local vis = tpkill_on and true or false
-                        if tpkill_height_slider then tpkill_height_slider.State(vis) end
-                        if tpkill_uptime_slider then tpkill_uptime_slider.State(vis) end
-                        if tpkill_cd_slider then tpkill_cd_slider.State(vis) end
-                        if tpkill_face_toggle then tpkill_face_toggle.State(vis) end
-                        if tpkill_track_toggle then tpkill_track_toggle.State(vis) end
-                end
-                local tpkill_armed = false
-                tpkill_toggle = mscsec:Toggle({Name = "TP kill", Value = false, Flag = "tpkill", Callback = function(bool)
-                        tpkill_armed = bool
-                        tpkill_set(bool)
-                        tpkill_refresh()
-                        if not tpkill_on and tpkill_keybind then tpkill_keybind.Set(false, true) end
-                end})
-                local tpkill_keybind; tpkill_keybind = tpkill_toggle:Keybind({Name = "TP kill", Mode = "Toggle", Modes = {"Hold", "Toggle"}, Value = false, Flag = "tpkill_key", Link = "tpkill", Callback = function(bool)
-                        if tpkill_armed then
-                                tpkill_set(bool)
-                                tpkill_refresh()
-                        end
-                        tpkill_keybind.Set(false, true)
-                end})
-                tpkill_height_slider = mscsec:Slider({Name = "TP kill height", Min = 5, Max = 300, Float = 1, Value = 200, Flag = "tpkill_height", Callback = function(int)
-                        tpkill_height = int
-                        if tpkill_on and tpkill_target and tpkill_target.Parent then
-                                local char = LocalPlayer.Character
-                                local hrp = char and _FindFirstChild(char, "HumanoidRootPart")
-                                if hrp then
-                                        hrp.CFrame = _CFramenew(tpkill_target.Position + _Vector3new(0, tpkill_height, 0)) * (hrp.CFrame - hrp.CFrame.Position)
-                                end
-                        end
-                end})
-                tpkill_height_slider.State(false)
-                tpkill_uptime_slider = mscsec:Slider({Name = "TP kill uptime", Min = 0.5, Max = 15, Float = 0.1, Value = 3, Flag = "tpkill_uptime", Suffix = "", Callback = function(int)
-                        tpkill_uptime = int
-                end})
-                tpkill_uptime_slider.State(false)
-                tpkill_cd_slider = mscsec:Slider({Name = "TP kill cooldown", Min = 0, Max = 30, Float = 1, Value = 6, Flag = "tpkill_cooldown", Suffix = "", Callback = function(int)
-                        tpkill_cooldown = int
-                end})
-                tpkill_cd_slider.State(false)
-                tpkill_face_toggle = mscsec:Toggle({Name = "TP kill face target", Value = false, Flag = "tpkill_face", Callback = function(bool)
-                        tpkill_face = bool
-                end})
-                tpkill_face_toggle.State(false)
-                tpkill_track_toggle = mscsec:Toggle({Name = "TP kill track target", Value = false, Flag = "tpkill_track", Callback = function(bool)
-                        tpkill_track = bool
-                end})
-                tpkill_track_toggle.State(false)
-                cheat.utility.new_renderstepped(function()
-                        if not tpkill_on then return end
-                        local char = LocalPlayer.Character
-                        local hrp = char and _FindFirstChild(char, "HumanoidRootPart")
-                        if not hrp then return end
-                        if not (tpkill_target and tpkill_target.Parent) then
-                                if tick() - tpkill_go > 0.5 then
-                                        tpkill_go = tick()
-                                        local tgt = tpkill_find()
-                                        if tgt then
-                                                tpkill_launch(tgt, hrp, char)
-                                        end
-                                end
-                                return
-                        end
-                        if tick() - tpkill_go > tpkill_uptime then
-                                tpkill_set(false)
-                                tpkill_keybind.Set(false, true)
-                                tpkill_refresh()
-                                tpkill_armed = false
-                                tpkill_toggle.Set(false)
-                                return
-                        end
-                        if tpkill_track then
-                                hrp.CFrame = _CFramenew(tpkill_target.Position + _Vector3new(0, tpkill_height, 0)) * (hrp.CFrame - hrp.CFrame.Position)
-                                hrp.AssemblyLinearVelocity = _Vector3new(0, 0, 0)
-                        end
-                        if tpkill_face then
-                                Camera.CFrame = _CFramenew(Camera.CFrame.Position, tpkill_target.Position)
-                        end
-                end)
 
                 mscsec:Dropdown({Name = "Auto-shoot hitscan", Values = {
                         "FaceHitBox",
@@ -6598,11 +6959,369 @@ do
 
                 effsec:Toggle({Name = "Bullet tracers", Value = false, Flag = "bullet_tracers", Callback = function(bool)
                         bullet_tracers = bool
+                        -- v23.18: show / hide the tracer controls built at the very
+                        -- end of the ui build (same State() mechanism the other
+                        -- sections use for their dependent controls)
+                        local vis = bool and true or false
+                        for _, ctl in pairs(cheat.bullet_tracer_controls or {}) do
+                                pcall(function() ctl.State(vis) end)
+                        end
                 end}):Colorpicker({Name = "FOV color", Value = Color3.new(1, 1, 1), Usealpha = false, Flag = "bullet_tracers_color", Callback = function(color)
                         bullet_tracers_color = color.c
                 end})
 
 
+                -- ======================================================================
+                -- v23.19: pin.reta V2 "Corner shoot" + fixed-point manipulation,
+                -- ported per request. when the silent-aim target is NOT visible
+                -- (behind a wall / in cover) these solvers search for the nearest
+                -- ray-validated origin where a shot CAN hit, and the CreateBullet
+                -- hook below spawns the bullet THERE - the bullet pops out at the
+                -- corner / angle where shooting actually works (the pin.reta
+                -- behavior) instead of stopping on the wall:
+                --   * "Manipulation" (the existing Gun mods toggle, now actually
+                --     wired up): deterministic fixed offset catalog, sorted
+                --     nearest-first (3-30 studs from the eye, optional underground
+                --     points down to -12), candidate -> body ray must hit the
+                --     character (any body part, accessories ignored).
+                --   * "Corner shoot": target-relative offset grid scaled by the
+                --     range slider (1-8 studs); every candidate is double-checked:
+                --     eye -> candidate must be CLEAR and candidate -> body must hit
+                --     the character.
+                -- both publish through cheat.manip_active_origin /
+                -- cheat.manip_active_part, are driven from the aimbot scan loop
+                -- (throttled to 20 Hz like pin.reta), create no instances and have
+                -- no unload footprint.
+                -- ======================================================================
+                cheat.manip_enabled = false
+                cheat.corner_shoot_enabled = false
+                cheat.manip_max_offset = 30
+                cheat.manip_underground = false
+                cheat.manip_multiscan = true
+                cheat.corner_shoot_range = 4
+                cheat.corner_multiscan = false
+                cheat.manip_active_origin = nil
+                cheat.manip_active_part = nil
+                cheat.manip_controls = {}
+                cheat.corner_controls = {}
+
+                local _manip_ray_params = RaycastParams.new()
+                _manip_ray_params.FilterType = Enum.RaycastFilterType.Exclude
+                _manip_ray_params.IgnoreWater = true
+                -- corner shoot uses the game's WeaponRay group (same as the
+                -- visibility check), manipulation uses ordinary exclusion rays -
+                -- exactly like the pin.reta build
+                local _corner_ray_params = RaycastParams.new()
+                _corner_ray_params.FilterType = Enum.RaycastFilterType.Exclude
+                _corner_ray_params.CollisionGroup = "WeaponRay"
+                _corner_ray_params.IgnoreWater = true
+
+                local function manip_ignorelist()
+                        local list = { LocalPlayer.Character, Camera }
+                        local nocollision = workspace:FindFirstChild("NoCollision")
+                        if nocollision then table.insert(list, nocollision) end
+                        pcall(function()
+                                for _, v in require(game:GetService("ReplicatedStorage").Modules.UniversalTables).ReturnTable("GlobalIgnoreListProjectile") do
+                                        table.insert(list, v)
+                                end
+                        end)
+                        return list
+                end
+
+                -- pin.reta's fixed manipulation catalog (proven offsets, kept
+                -- origin-relative), extended with the outer rings up to 30 studs
+                local _manip_fixed_offsets = {
+                        Vector3.new(3, 0, 0), Vector3.new(-3, 0, 0), Vector3.new(-6, 0, 0),
+                        Vector3.new(6, 0, 0), Vector3.new(3, 2, 0), Vector3.new(-3, 2, 0),
+                        Vector3.new(-6, 2, 0), Vector3.new(6, 2, 0), Vector3.new(4, 0, 0),
+                        Vector3.new(-4, 2, 0), Vector3.new(-4, 0, 0), Vector3.new(4, 2, 0),
+                        Vector3.new(7, 0, 0), Vector3.new(-7, 2, 0), Vector3.new(-7, 0, 0),
+                        Vector3.new(7, 2, 0), Vector3.new(0.2, 3.9, 0), Vector3.new(1.8, 4.1, 1),
+                        Vector3.new(2.1, 4.4, 1.1), Vector3.new(0.15, 5.2, 0.1),
+                        Vector3.new(-1.8, 5.4, -0.2), Vector3.new(-2.3, 6.35, -0.4),
+                        Vector3.new(0.1, 7.5, 0), Vector3.new(0.1, 8, 0),
+                }
+                local _manip_outer_radii = { 10, 12, 15, 18, 21, 24, 27, 30 }
+                local _manip_outer_dirs = {
+                        Vector3.new(1, 0, 0), Vector3.new(-1, 0, 0),
+                        Vector3.new(0, 0, 1), Vector3.new(0, 0, -1),
+                        Vector3.new(0, 1, 0),
+                        Vector3.new(1, 0, 1).Unit, Vector3.new(1, 0, -1).Unit,
+                        Vector3.new(-1, 0, 1).Unit, Vector3.new(-1, 0, -1).Unit,
+                        Vector3.new(1, 1, 0).Unit, Vector3.new(-1, 1, 0).Unit,
+                        Vector3.new(0, 1, 1).Unit, Vector3.new(0, 1, -1).Unit,
+                }
+                local _manip_underground_offsets = {
+                        Vector3.new(0, -8, 0),
+                        Vector3.new(3, -8, 0), Vector3.new(-3, -8, 0),
+                        Vector3.new(6, -8, 0), Vector3.new(-6, -8, 0),
+                        Vector3.new(4, -8, 2), Vector3.new(-4, -8, -2),
+                        Vector3.new(4, -8, 4), Vector3.new(-4, -8, -4),
+                        Vector3.new(1, -8, 3), Vector3.new(-1, -8, -3),
+                        Vector3.new(0, -10, 0),
+                        Vector3.new(3, -10, 0), Vector3.new(-3, -10, 0),
+                        Vector3.new(6, -10, 0), Vector3.new(-6, -10, 0),
+                        Vector3.new(5, -10, 3), Vector3.new(-5, -10, -3),
+                        Vector3.new(2, -10, 0), Vector3.new(-2, -10, 0),
+                        Vector3.new(0, -12, 0),
+                        Vector3.new(3, -12, 0), Vector3.new(-3, -12, 0),
+                        Vector3.new(6, -12, 0), Vector3.new(-6, -12, 0),
+                        Vector3.new(4, -12, 2), Vector3.new(-4, -12, -2),
+                        Vector3.new(7, -12, 0), Vector3.new(-7, -12, 0),
+                }
+                local _manip_underground_outer_dirs = {
+                        Vector3.new(0, -1, 0),
+                        Vector3.new(1, -1, 0).Unit, Vector3.new(-1, -1, 0).Unit,
+                        Vector3.new(0, -1, 1).Unit, Vector3.new(0, -1, -1).Unit,
+                }
+                local _manip_points_cache = { key = nil, points = nil }
+
+                local function get_manip_points(max_offset, underground)
+                        max_offset = math.clamp(math.floor(tonumber(max_offset) or 30), 1, 50)
+                        local cache_key = string.format("%d:%s", max_offset, underground and "underground" or "normal")
+                        if _manip_points_cache.key == cache_key and _manip_points_cache.points then
+                                return _manip_points_cache.points
+                        end
+
+                        local scale = max_offset > 30 and (max_offset / 30) or 1.0
+
+                        local sortable = {}
+                        local order = 0
+                        local function add_points(source, point_scale)
+                                local s = point_scale or 1.0
+                                for _, offset in ipairs(source) do
+                                        local scaled_offset = s ~= 1.0 and (offset * s) or offset
+                                        local distance = scaled_offset.Magnitude
+                                        if distance <= max_offset + 0.001 then
+                                                order += 1
+                                                sortable[#sortable + 1] = {
+                                                        offset = scaled_offset,
+                                                        distance = distance,
+                                                        order = order,
+                                                }
+                                        end
+                                end
+                        end
+
+                        add_points(_manip_fixed_offsets, 1.0)
+                        for _, radius in ipairs(_manip_outer_radii) do
+                                local scaled_radius = radius * scale
+                                if scaled_radius <= max_offset + 0.001 then
+                                        for _, direction in ipairs(_manip_outer_dirs) do
+                                                add_points({ direction * scaled_radius })
+                                        end
+                                end
+                        end
+                        if underground then
+                                add_points(_manip_underground_offsets, scale)
+                                for _, radius in ipairs(_manip_outer_radii) do
+                                        local scaled_radius = radius * scale
+                                        if radius >= 15 and scaled_radius <= max_offset + 0.001 then
+                                                for _, direction in ipairs(_manip_underground_outer_dirs) do
+                                                        add_points({ direction * scaled_radius })
+                                                end
+                                        end
+                                end
+                        end
+
+                        table.sort(sortable, function(a, b)
+                                if math.abs(a.distance - b.distance) <= 0.0001 then
+                                        return a.order < b.order
+                                end
+                                return a.distance < b.distance
+                        end)
+
+                        local points = table.create(#sortable)
+                        for index, entry in ipairs(sortable) do
+                                points[index] = entry.offset
+                        end
+
+                        _manip_points_cache.key = cache_key
+                        _manip_points_cache.points = points
+                        return points
+                end
+
+                -- multiscan helper: resolves the pin.reta scan part list against
+                -- the character (recursive FindFirstChild like the original)
+                local function get_scan_parts(character, primary_part, multiscan, part_names)
+                        local result, added = {}, {}
+                        if multiscan and character then
+                                for _, part_name in ipairs(part_names) do
+                                        if not added[part_name] then
+                                                local part = character:FindFirstChild(part_name, true)
+                                                if part and part:IsA("BasePart") then
+                                                        added[part_name] = true
+                                                        result[#result + 1] = part
+                                                end
+                                        end
+                                end
+                        end
+                        if #result == 0 and primary_part and primary_part:IsA("BasePart") then
+                                result[1] = primary_part
+                        end
+                        return result
+                end
+
+                local function manipulation_candidate_is_valid(candidate, scan_part, character)
+                        local part_hit = workspace:Raycast(
+                                candidate,
+                                scan_part.Position - candidate,
+                                _manip_ray_params
+                        )
+                        local hit_instance = part_hit and part_hit.Instance
+                        if not hit_instance then
+                                return nil
+                        end
+                        if hit_instance == scan_part then
+                                return scan_part
+                        end
+                        if character
+                                and hit_instance:IsA("BasePart")
+                                and hit_instance:IsDescendantOf(character)
+                                and hit_instance:FindFirstAncestorOfClass("Accessory") == nil
+                        then
+                                -- a selected ray can legitimately enter another body
+                                -- part first: use that actual first body hit
+                                return hit_instance
+                        end
+                        return nil
+                end
+
+                local function corner_candidate_is_valid(shoot_origin, candidate, scan_part, character)
+                        local origin_hit = workspace:Raycast(
+                                shoot_origin,
+                                candidate - shoot_origin,
+                                _corner_ray_params
+                        )
+                        if origin_hit then
+                                return false
+                        end
+
+                        local part_hit = workspace:Raycast(
+                                candidate,
+                                scan_part.Position - candidate,
+                                _corner_ray_params
+                        )
+                        return part_hit ~= nil
+                                and part_hit.Instance ~= nil
+                                and character ~= nil
+                                and part_hit.Instance:IsDescendantOf(character)
+                end
+
+                -- pin.reta fixed-point manipulation: never short-circuits to an old
+                -- cached result - the deterministic fixed list is re-tested from
+                -- nearest to farthest so the returned point is the closest offset
+                -- proven to work on this scan
+                local function find_manipulation_origin(shoot_origin, primary_part)
+                        local character = primary_part and primary_part.Parent
+                        if not (character and typeof(shoot_origin) == "Vector3" and primary_part:IsA("BasePart")) then
+                                return nil, nil
+                        end
+
+                        _manip_ray_params.FilterDescendantsInstances = manip_ignorelist()
+
+                        local underground = cheat.manip_underground == true
+                        local max_offset = math.clamp(math.floor(tonumber(cheat.manip_max_offset) or 30), 1, 50)
+                        local scan_parts = get_scan_parts(character, primary_part, cheat.manip_multiscan ~= false, { "Head", "UpperTorso", "RightUpperArm", "LeftUpperArm", "RightLowerLeg", "LeftUpperLeg" })
+                        local fixed_points = get_manip_points(max_offset, underground)
+
+                        for _, offset in ipairs(fixed_points) do
+                                local candidate = shoot_origin + offset
+                                for _, scan_part in ipairs(scan_parts) do
+                                        local actual_hit_part = manipulation_candidate_is_valid(candidate, scan_part, character)
+                                        if actual_hit_part then
+                                                return candidate, actual_hit_part
+                                        end
+                                end
+                        end
+
+                        return nil, nil
+                end
+
+                -- pin.reta "Corner shoot" (its Hitscan solver): target-relative
+                -- offset grid, nearest proven candidate wins; the last working
+                -- (part, offset) pair is re-tested first like the original cache
+                local _corner_offsets = {
+                        Vector3.new(0.5, 0, 0), Vector3.new(-0.5, 0, 0),
+                        Vector3.new(0, 0, 0.5), Vector3.new(0, 0, -0.5),
+                        Vector3.new(0, 0.5, 0), Vector3.new(0, -0.5, 0),
+                        Vector3.new(0.5, 0.5, 0), Vector3.new(0.5, -0.5, 0),
+                        Vector3.new(-0.5, 0.5, 0), Vector3.new(-0.5, -0.5, 0),
+                        Vector3.new(0, 0.5, 0.5), Vector3.new(0, -0.5, 0.5),
+                        Vector3.new(0, 0.5, -0.5), Vector3.new(0, -0.5, -0.5),
+                        Vector3.new(1, 0, 0), Vector3.new(-1, 0, 0),
+                        Vector3.new(0, 0, 1), Vector3.new(0, 0, -1),
+                        Vector3.new(0, 1, 0), Vector3.new(0, -1, 0),
+                }
+                local _corner_cache = {
+                        character = nil,
+                        scan_part = nil,
+                        range = nil,
+                        multiscan = nil,
+                        offset = nil,
+                }
+
+                local function find_corner_origin(shoot_origin, primary_part)
+                        local character = primary_part and primary_part.Parent
+                        if not (character and typeof(shoot_origin) == "Vector3" and primary_part:IsA("BasePart")) then
+                                return nil, nil
+                        end
+
+                        _corner_ray_params.FilterDescendantsInstances = manip_ignorelist()
+
+                        local range = math.clamp(tonumber(cheat.corner_shoot_range) or 4, 1, 8)
+                        local multiscan = cheat.corner_multiscan == true
+                        local scan_parts = get_scan_parts(character, primary_part, multiscan, { "Head", "UpperTorso" })
+
+                        local cached_part = _corner_cache.scan_part
+                        local cached_offset = _corner_cache.offset
+                        local cached_part_allowed = false
+                        for _, scan_part in ipairs(scan_parts) do
+                                if scan_part == cached_part then
+                                        cached_part_allowed = true
+                                        break
+                                end
+                        end
+                        if _corner_cache.character == character
+                                and _corner_cache.range == range
+                                and _corner_cache.multiscan == multiscan
+                                and cached_part_allowed
+                                and cached_part
+                                and cached_part.Parent
+                                and cached_part:IsDescendantOf(character)
+                                and cached_offset
+                        then
+                                local candidate = (cached_part.CFrame * CFrame.new(cached_offset * range)).Position
+                                if corner_candidate_is_valid(shoot_origin, candidate, cached_part, character) then
+                                        return candidate, cached_part
+                                end
+                        end
+
+                        for _, scan_part in ipairs(scan_parts) do
+                                local scan_cframe = scan_part.CFrame
+                                for _, offset in ipairs(_corner_offsets) do
+                                        local candidate = (scan_cframe * CFrame.new(offset * range)).Position
+                                        if corner_candidate_is_valid(shoot_origin, candidate, scan_part, character) then
+                                                _corner_cache.character = character
+                                                _corner_cache.scan_part = scan_part
+                                                _corner_cache.range = range
+                                                _corner_cache.multiscan = multiscan
+                                                _corner_cache.offset = offset
+                                                return candidate, scan_part
+                                        end
+                                end
+                        end
+
+                        _corner_cache.character = character
+                        _corner_cache.scan_part = nil
+                        _corner_cache.range = range
+                        _corner_cache.multiscan = multiscan
+                        _corner_cache.offset = nil
+                        return nil, nil
+                end
+
+                cheat.find_manipulation_origin = find_manipulation_origin
+                cheat.find_corner_origin = find_corner_origin
                 local make_beam = cheat.make_beam
                 local bullet_module = require(game:GetService("ReplicatedStorage"):WaitForChild("Modules"):WaitForChild("FPS"):WaitForChild("Bullet"))
                 local old_createbullet = bullet_module.CreateBullet
@@ -6652,10 +7371,67 @@ do
                         local origin = project_delta.get_estimated_origin(LocalPlayer)
 
                         if aimbot_mode == "Silent" and target_part then
-                                fake_part.CFrame = CFrame.lookAt(origin, target_part.Position)
+                                -- v23.19: corner shoot / manipulation - when the target
+                                -- is not visible the scan loop solved a ray-validated
+                                -- origin where the shot CAN hit, and the bullet spawns
+                                -- THERE (pops out at the corner like the pin.reta build)
+                                -- instead of silently stopping on the wall. guard: the
+                                -- solved part must still be the current target
+                                -- (auto-shoot may have picked a different, visible one)
+                                local manip_origin = cheat.manip_active_origin
+                                if manip_origin and cheat.manip_active_part ~= target_part then
+                                        manip_origin = nil
+                                end
+                                if manip_origin then
+                                        fake_part.CFrame = CFrame.lookAt(manip_origin, target_part.Position)
+                                else
+                                        fake_part.CFrame = CFrame.lookAt(origin, target_part.Position)
+                                end
                         end
+                        -- v23.18: tracer styles ported from the pin.reta build (the
+                        -- functions live in the block above cheat.make_beam). with
+                        -- Silent aim active the line ends ON the target part like in
+                        -- the clip, otherwise it keeps the old 3300-stud sky line.
+                        -- "Tracer 1" is the old straight make_beam behavior.
                         if bullet_tracers then
-                                make_beam(origin, origin + fake_part.CFrame.LookVector * 3300, bullet_tracers_color)
+                                -- v23.19: with manipulation the tracer starts at the
+                                -- corner origin too (same as the pin.reta build)
+                                local tracer_origin = origin
+                                if aimbot_mode == "Silent" and target_part and cheat.manip_active_origin and cheat.manip_active_part == target_part then
+                                        tracer_origin = cheat.manip_active_origin
+                                end
+                                local tracer_end = (aimbot_mode == "Silent" and target_part) and target_part.Position or (tracer_origin + fake_part.CFrame.LookVector * 3300)
+                                local tracer_style = cheat.bullet_tracer_style
+                                if tracer_style == "Dark Beam Lines" then
+                                        cheat.create_dark_beam_lines_tracer(tracer_origin, tracer_end, bullet_tracers_color, cheat.bullet_tracer_thickness, cheat.bullet_tracer_lifetime)
+                                elseif tracer_style == "Tracer 2 (bend)" then
+                                        cheat.create_bent_tracer(tracer_origin, tracer_end, bullet_tracers_color, cheat.bullet_tracer_color2, cheat.bullet_tracer_thickness, cheat.bullet_tracer_lifetime)
+                                elseif tracer_style == "Tracer 2" then
+                                        local beams, d1, d2, tracer_folder = cheat.create_advanced_tracer(tracer_origin, tracer_end, bullet_tracers_color, cheat.bullet_tracer_color2, cheat.bullet_tracer_thickness)
+                                        local lifetime = cheat.bullet_tracer_lifetime
+                                        local t = 0
+                                        local conn; conn = cheat.utility.new_renderstepped(function(delta)
+                                                t = t + delta
+                                                local trans = math.clamp((t / lifetime) ^ 2, 0, 1)
+                                                local pulse = (math.sin(t * 20) + 1) / 2
+                                                for _, b in ipairs(beams) do
+                                                        b.Transparency = beam_seq(trans)
+                                                        if b.Name == "PulseBeam" then
+                                                                b.Width0 = cheat.bullet_tracer_thickness * (0.5 + pulse)
+                                                                b.Width1 = cheat.bullet_tracer_thickness * (0.5 + pulse)
+                                                        end
+                                                end
+                                                if t >= lifetime then
+                                                        cheat.tracer_unregister(tracer_folder)
+                                                        tracer_folder:Destroy()
+                                                        conn:Disconnect()
+                                                end
+                                        end)
+                                elseif tracer_style == "Beam" then
+                                        cheat.create_beam_style_tracer(tracer_origin, tracer_end, bullet_tracers_color, cheat.bullet_tracer_thickness, cheat.bullet_tracer_lifetime)
+                                else
+                                        make_beam(tracer_origin, tracer_end, bullet_tracers_color)
+                                end
                         end
                         return old_createbullet(unpack(args))
                 end)
@@ -6712,6 +7488,15 @@ do
                 end})
                 gunsec:Toggle({Name = "Manipulation", Value = false, Flag = "manipulation", Callback = function(bool)
                         cheat.feat.manipulation = bool
+                        -- v23.19: the toggle is now actually wired to the ported
+                        -- pin.reta manipulation solver; its dependent controls
+                        -- (offset / underground / multiscan) live in the v23.19
+                        -- late block and register into cheat.manip_controls
+                        cheat.manip_enabled = bool
+                        local vis = bool and true or false
+                        for _, ctl in pairs(cheat.manip_controls or {}) do
+                                pcall(function() ctl.State(vis) end)
+                        end
                 end})
                 gunsec:Toggle({Name = "Instant reload", Value = false, Flag = "gunmods_instant_reload", Callback = function(bool)
                         instant_reload = bool
@@ -7420,6 +8205,48 @@ do
 
                         if aimbot_mode ~= "Silent" then continue end
 
+                        -- v23.19: corner shoot / manipulation (ported from the pin.reta
+                        -- build). the target is re-picked every scan, so the sticky
+                        -- state is cleared first and only a solution for THIS target
+                        -- character applies; the solver itself is throttled to 20 Hz
+                        -- (the same cadence pin.reta scans at) and re-runs whenever
+                        -- the target, its visibility or the toggles change.
+                        cheat.manip_active_origin = nil
+                        cheat.manip_active_part = nil
+                        if target_part and (cheat.manip_enabled or cheat.corner_shoot_enabled) then
+                                local manip_now = os.clock()
+                                if manip_now - (cheat._manip_scan_tick or 0) >= 0.05 then
+                                        cheat._manip_scan_tick = manip_now
+                                        local manip_char = LocalPlayer and LocalPlayer.Character
+                                        local manip_hrp = manip_char and _FindFirstChild(manip_char, "HumanoidRootPart")
+                                        local manip_shoot_origin = manip_hrp and get_estimated_origin(LocalPlayer) or nil
+                                        if typeof(manip_shoot_origin) ~= "Vector3" and Camera and Camera.CFrame then
+                                                manip_shoot_origin = Camera.CFrame.Position
+                                        end
+                                        if typeof(manip_shoot_origin) == "Vector3" then
+                                                cheat._manip_target_visible = is_visible(manip_shoot_origin, target_character, target_part) and true or false
+                                                cheat._manip_solved_origin, cheat._manip_solved_part, cheat._manip_solved_char = nil, nil, nil
+                                                if not cheat._manip_target_visible then
+                                                        if cheat.manip_enabled then
+                                                                cheat._manip_solved_origin, cheat._manip_solved_part = cheat.find_manipulation_origin(manip_shoot_origin, target_part)
+                                                        end
+                                                        if not cheat._manip_solved_origin and cheat.corner_shoot_enabled then
+                                                                cheat._manip_solved_origin, cheat._manip_solved_part = cheat.find_corner_origin(manip_shoot_origin, target_part)
+                                                        end
+                                                        cheat._manip_solved_char = cheat._manip_solved_origin and target_character or nil
+                                                end
+                                        end
+                                end
+                                if not cheat._manip_target_visible
+                                        and cheat._manip_solved_origin
+                                        and cheat._manip_solved_part
+                                        and cheat._manip_solved_char == target_character then
+                                        target_part = cheat._manip_solved_part
+                                        cheat.manip_active_origin = cheat._manip_solved_origin
+                                        cheat.manip_active_part = target_part
+                                end
+                        end
+
                         if not (autoshoot and autoshoot_key and target_part) then continue end
 
                         local character = LocalPlayer.Character
@@ -7489,7 +8316,13 @@ do
                         end
 
                         if not picked_target then
-                                continue
+                                -- v23.19: with corner shoot / manipulation an
+                                -- out-of-sight target with a solved origin stays
+                                -- shootable (the bullet pops out at the validated
+                                -- corner origin), so do not skip the fire step for it
+                                if not (cheat.manip_active_origin and cheat.manip_active_part == target_part) then
+                                        continue
+                                end
                         end
 
                         local fps_object = project_delta.fps_object
@@ -9806,28 +10639,15 @@ do
                         anti_drown = bool
                         cheat.anti_drown = bool
                 end})
-                local swim_override, ignore_water = false, false
+                local ignore_water = false
                 cheat.ignore_water = false
-                local swim_platform
-                local swim_params = nil -- reused raycast params for the Yuki water probe
-                local swim_mode_dropdown = nil
-                local swim_toggle = movebox:Toggle({Name = "Yuki", Value = false, Flag = "swim_override", Callback = function(bool)
-                        swim_override = bool
-                        if swim_mode_dropdown then swim_mode_dropdown.State(bool) end
-                        if not bool and swim_platform then
-                                pcall(function() swim_platform:Destroy() end)
-                                swim_platform = nil
-                        end
-                end})
-                swim_mode_dropdown = movebox:Dropdown({Name = "yuki mode", Values = {"Jesus", "Moses"}, Value = "Jesus", Flag = "swim_mode", Multi = false, Callback = function() end})
-                swim_mode_dropdown.State(false)
                 movebox:Toggle({Name = "Ignore water", Value = false, Flag = "ignore_water", Callback = function(bool)
                         ignore_water = bool
                         cheat.ignore_water = bool
                 end})
 
         cheat.utility.new_renderstepped(LPH_NO_VIRTUALIZE(function(delta)
-                if not (speedhack or jumphack or swim_override or (flyhack and flyhack_key) or (spiderman and spiderman_key)) then
+                if not (speedhack or jumphack or (flyhack and flyhack_key) or (spiderman and spiderman_key)) then
                         return -- idle: no movement feature needs per-frame work
                 end
                 local char = LocalPlayer.Character
@@ -9838,24 +10658,6 @@ do
 
                 if jumphack and hum.JumpHeight ~= jumphack_height then -- write only when the value drifts (was every frame)
                         hum.JumpHeight = jumphack_height
-                end
-                if swim_override and Library.Flags["swim_mode"] == "Jesus" then
-                        swim_params = swim_params or RaycastParams.new()
-                        local water = workspace:Raycast(hrp.Position, _Vector3new(0, -16, 0), swim_params)
-                        if water and water.Material == Enum.Material.Water then
-                                if not swim_platform then
-                                        swim_platform = Instance.new("Part")
-                                        swim_platform.Anchored = true
-                                        swim_platform.CanCollide = true
-                                        swim_platform.Transparency = 1
-                                        swim_platform.Parent = workspace
-                                end
-                                swim_platform.Size = _Vector3new(16, 0.4, 16)
-                                swim_platform.Position = _Vector3new(hrp.Position.X, water.Position.Y, hrp.Position.Z)
-                        end
-                elseif swim_platform then
-                        pcall(function() swim_platform:Destroy() end)
-                        swim_platform = nil
                 end
 
                 local direction = nil
@@ -12409,16 +13211,6 @@ do
 
                         local hitpos = hitpart.Position
 
-                        if silent_forcehit then
-                                return {
-                                        Instance = hitpart,
-                                        Position = hitpos,
-                                        Distance = (hitpos - args[1]).Magnitude,
-                                        Normal = _Vector3new(1, 0, 0),
-                                        Material = hitpart.Material
-                                }
-                        end
-
                         local origin = args[1]
                         local direction = args[2]
 
@@ -14868,12 +15660,14 @@ do
                 -- toggles (AntiMine / Auto loot / Remove water nearby) - has registered
                 -- its config flags before the autoload applies a file.
                 -- v23.13: "hit_sound_id" (Hit sound selection) was the LAST element
-                -- created in the build. v23.16: the item watchlist block appends four
-                -- more elements after it, so "item_watchlist_rate" (Watch scan rate)
-                -- is the LAST element now - once its flag exists, every other flag
-                -- exists too.
+                -- created in the build. v23.16: "item_watchlist_rate" (Watch scan
+                -- rate). v23.18: the tracer controls + the knife skin swapper append
+                -- more elements after it. v23.19: the corner shoot / manipulation
+                -- controls append even more, so "manip_multiscan" (Manipulation
+                -- multiscan) is the LAST element now - once its flag exists, every
+                -- other flag exists too.
                 local settle_deadline = os.clock() + 5
-                while Library.ConfigFlags["item_watchlist_rate"] == nil and os.clock() < settle_deadline do
+                while Library.ConfigFlags["manip_multiscan"] == nil and os.clock() < settle_deadline do
                         task.wait(0.1)
                 end
 
@@ -17179,4 +17973,407 @@ do
                 viewmodel_changer, gun_changer, arm_changer = false, false, false
                 leftarm_old, rightarm_old, itemroot_old, motor6d_old = nil, nil, nil, nil
         end)
+end
+-- ======================================================================
+-- v23.18 late block: pin.reta tracer controls + knife skin swapper.
+-- ui built LAST so existing config element ids (moneyblox_N) never shift
+-- (same rule as the v22.7 Local section / v23.13 changers / v23.16
+-- watchlist / v23.1 MON-50 bypass). state lives in the locals below +
+-- cheat.* fields; every loop runs through cheat.utility.new_renderstepped
+-- so Unload stops it, and unload restores the inventory + viewmodel.
+-- ======================================================================
+do
+        -- ------------------------------------------------------------------
+        -- Bullet tracer controls (Combat > Misc > Effects/Logs, under the
+        -- "Bullet tracers" toggle). the four flags did not exist before, so
+        -- old configs load exactly as before (LoadConfig skips unknown flags)
+        -- and new ones save / reload normally.
+        -- ------------------------------------------------------------------
+        local effsec = ui.sections.aimbot_effects
+        local tracer_style_dd, tracer_pulse_cp, tracer_thick_slider, tracer_life_slider = nil, nil, nil, nil
+        tracer_style_dd = effsec:Dropdown({Name = "Tracer style", Values = {"Tracer 1", "Tracer 2", "Tracer 2 (bend)", "Beam", "Dark Beam Lines"}, Value = cheat.bullet_tracer_style, Flag = "bullet_tracers_style", Multi = false, Callback = function(str)
+                cheat.bullet_tracer_style = str or "Tracer 1"
+        end})
+        tracer_pulse_cp = effsec:Colorpicker({Name = "Tracer pulse color", Value = cheat.bullet_tracer_color2, Usealpha = false, Flag = "bullet_tracers_color2", Callback = function(color)
+                cheat.bullet_tracer_color2 = color.c
+        end})
+        tracer_thick_slider = effsec:Slider({Name = "Tracer thickness", Min = 0.1, Max = 10, Float = 0.1, Value = cheat.bullet_tracer_thickness, Flag = "bullet_tracers_thickness", Callback = function(num)
+                cheat.bullet_tracer_thickness = num
+        end})
+        tracer_life_slider = effsec:Slider({Name = "Tracer lifetime", Min = 0.1, Max = 5, Float = 0.1, Value = cheat.bullet_tracer_lifetime, Suffix = "s", Flag = "bullet_tracers_lifetime", Callback = function(num)
+                cheat.bullet_tracer_lifetime = num
+        end})
+        cheat.bullet_tracer_controls = {tracer_style_dd, tracer_pulse_cp, tracer_thick_slider, tracer_life_slider}
+        -- hidden until "Bullet tracers" is on (same State() mechanism the other
+        -- dependent controls use); the toggle callback drives them from here on
+        for _, ctl in cheat.bullet_tracer_controls do
+                ctl.State(false)
+        end
+
+        -- ------------------------------------------------------------------
+        -- Knife skin swapper (the pin.reta V2 "melee skin swapper", ported
+        -- per request): re-points the melee ObjectValues in the local
+        -- inventory to the picked melee item (native swap - full animations,
+        -- model, mesh, textures, icons), then a 0.2s viewmodel pass hides the
+        -- default knife parts and welds the picked ItemsListModels model into
+        -- the viewmodel Item, scaled. switching back to "None" / respawning /
+        -- unloading restores everything.
+        -- ------------------------------------------------------------------
+        local ReplicatedStorage = game:GetService("ReplicatedStorage")
+        local lclsec = ui.sections.visuals_local
+
+        local selected_skin = "None"
+        local last_applied = "None"
+        local applied_character = nil
+        local cleanup_pending = false
+        local original_melee_refs = {}
+        local knife_scale = 1.0
+
+        local known_skin_names = {
+                Karambit = true, ButterflyKnife = true, IceAxe = true, PlasmaNinjato = true,
+                Greatsword = true, Longsword = true, Cutlass = true, IceDagger = true,
+                M9Fade = true, M9XR7 = true, AnarchyTomahawk = true, FlipKnifeShark = true,
+                Kukri = true, Scythe = true, GoldenDV2 = true
+        }
+
+        -- native swap: re-point the melee ObjectValues in the local inventory
+        -- to the picked melee item (identical logic to the pin.reta build)
+        local function apply_native_melee_skin(skin_name)
+                local pfolder = ReplicatedStorage:FindFirstChild("Players") and ReplicatedStorage.Players:FindFirstChild(LocalPlayer.Name)
+                local inv = pfolder and pfolder:FindFirstChild("Inventory")
+                if not inv then return end
+
+                local target_item = nil
+                if skin_name and skin_name ~= "None" then
+                        local list = ReplicatedStorage:FindFirstChild("ItemsList")
+                        target_item = list and list:FindFirstChild(skin_name)
+                end
+
+                for _, item in ipairs(inv:GetChildren()) do
+                        if item:IsA("ObjectValue") then
+                                local current_ref = item.Value
+
+                                if not original_melee_refs[item.Name] then
+                                        original_melee_refs[item.Name] = current_ref
+                                end
+
+                                local orig_ref = original_melee_refs[item.Name]
+                                local orig_name = orig_ref and orig_ref.Name or ""
+
+                                local prop = orig_ref and orig_ref:FindFirstChild("ItemProperties")
+                                local slot_type = prop and prop:FindFirstChild("SlotType") and prop.SlotType.Value or ""
+                                local is_melee = (slot_type == "Melee") or (orig_name:lower():find("knife") or orig_name:lower():find("cleaver") or orig_name:lower():find("axe") or orig_name:lower():find("crowbar") or orig_name:lower():find("karambit") or orig_name == "DV2")
+
+                                if is_melee then
+                                        if target_item then
+                                                pcall(function() item.Value = target_item end)
+                                        elseif orig_ref then
+                                                pcall(function() item.Value = orig_ref end)
+                                        end
+                                end
+                        end
+                end
+        end
+
+        -- "is the player actually holding a melee weapon right now" - the same
+        -- three checks as the pin.reta build (EquippedSlot / EquippedTool /
+        -- viewmodel gun-part scan)
+        local function is_holding_melee()
+                local pfolder = ReplicatedStorage:FindFirstChild("Players") and ReplicatedStorage.Players:FindFirstChild(LocalPlayer.Name)
+                local status = pfolder and pfolder:FindFirstChild("Status")
+                local gv = status and status:FindFirstChild("GameplayVariables")
+
+                -- 1. Check EquippedSlot explicitly
+                local eq_slot = gv and gv:FindFirstChild("EquippedSlot")
+                if eq_slot and eq_slot.Value then
+                        local sname = tostring(eq_slot.Value):lower()
+                        if sname:find("back") or sname:find("hip") or sname:find("hotbar") or sname:find("primary") or sname:find("secondary") or sname:find("equipment") then
+                                return false
+                        end
+                        if sname:find("melee") then
+                                return true
+                        end
+                end
+
+                -- 2. Check EquippedTool ItemProperties
+                local eq_tool = gv and gv:FindFirstChild("EquippedTool") and gv.EquippedTool.Value
+                if eq_tool then
+                        local list = ReplicatedStorage:FindFirstChild("ItemsList")
+                        local item_ref = list and list:FindFirstChild(eq_tool.Name)
+                        local props = item_ref and item_ref:FindFirstChild("ItemProperties")
+                        local itype = props and props:GetAttribute("ItemType") or ""
+                        local islot = props and props:GetAttribute("Slot") or ""
+
+                        if itype:lower():find("ranged") or islot:lower():find("back") or islot:lower():find("hip") or islot:lower():find("primary") or islot:lower():find("secondary") or islot:lower():find("hotbar") then
+                                return false
+                        end
+                        if itype:lower():find("melee") or islot:lower():find("melee") then
+                                return true
+                        end
+                end
+
+                -- 3. Check viewmodel item descendants for gun parts
+                local camera = workspace.CurrentCamera
+                local vm = camera and (camera:FindFirstChild("ViewModel") or camera:FindFirstChildOfClass("Model"))
+                local item = vm and vm:FindFirstChild("Item")
+                if not item then return false end
+
+                for _, desc in ipairs(item:GetDescendants()) do
+                        local name = desc.Name:lower()
+                        if name:find("receiver") or name:find("barrel") or name:find("mag") or name:find("slide") or name:find("stock") or name:find("sight") or name:find("muzzle") or name:find("handguard") or name:find("m4") or name:find("ak") or name:find("makarov") or name:find("mosin") or name:find("shotgun") or name:find("front") or name:find("picatinny") or name:find("bolt") then
+                                return false
+                        end
+                end
+
+                return false
+        end
+
+        -- destroy every cloned skin container from the viewmodel item
+        local function destroy_skin_containers(item)
+                local destroyed_any = false
+                for _, child in ipairs(item:GetChildren()) do
+                        if child:IsA("Model") and (known_skin_names[child.Name] or child.Name == last_applied) then
+                                child:Destroy()
+                                destroyed_any = true
+                        end
+                end
+                return destroyed_any
+        end
+
+        -- the viewmodel pass: identical timing to the pin.reta build (one pass
+        -- per 0.2s), idle-gated so it costs nothing while "None" is picked and
+        -- nothing needs cleaning
+        local last_vm_mesh_update = 0
+        cheat.utility.new_renderstepped(function()
+                local now = os.clock()
+                if (now - last_vm_mesh_update) < 0.2 then return end
+                last_vm_mesh_update = now
+
+                if selected_skin == "None" and not cleanup_pending then return end
+
+                pcall(function()
+                        local skin_name = selected_skin
+                        local camera = workspace.CurrentCamera
+                        local viewmodel = camera and (camera:FindFirstChild("ViewModel") or camera:FindFirstChildOfClass("Model"))
+                        local item = viewmodel and viewmodel:FindFirstChild("Item")
+                        local item_root = item and item:FindFirstChild("ItemRoot")
+
+                        -- respawn re-apply: a new life gets a fresh inventory, so
+                        -- the native swap runs again for the new melee refs
+                        if skin_name ~= "None" and LocalPlayer.Character ~= applied_character then
+                                applied_character = LocalPlayer.Character
+                                pcall(apply_native_melee_skin, skin_name)
+                        end
+
+                        if not is_holding_melee() then
+                                if item then
+                                        local destroyed_any = destroy_skin_containers(item)
+                                        if destroyed_any then
+                                                if selected_skin == "None" then
+                                                        cleanup_pending = false
+                                                end
+                                                if item_root and item_root:IsA("BasePart") then
+                                                        item_root.Transparency = 1
+                                                end
+                                        end
+                                end
+                                return
+                        end
+
+                        if not skin_name or skin_name == "None" then return end
+
+                        if item and item_root and item_root:IsA("BasePart") then
+                                -- Hide legacy default knife parts (parts not inside cloned skin container)
+                                for _, child in ipairs(item:GetChildren()) do
+                                        if child:IsA("BasePart") and child.Name ~= skin_name then
+                                                child.Transparency = 1
+                                        end
+                                end
+
+                                -- Ensure cloned skin model container exists inside item
+                                local skin_container = item:FindFirstChild(skin_name)
+                                if not skin_container then
+                                        local models = ReplicatedStorage:FindFirstChild("ItemsListModels")
+                                        local template = models and models:FindFirstChild(skin_name)
+                                        if template then
+                                                local clone = template:Clone()
+                                                clone.Name = skin_name
+
+                                                local clone_root = clone:FindFirstChild("ItemRoot")
+                                                if clone_root and clone_root:IsA("BasePart") then
+                                                        pcall(function() clone:PivotTo(item_root.CFrame) end)
+
+                                                        local vm_weld = Instance.new("WeldConstraint")
+                                                        vm_weld.Name = "SkinToVMWeld"
+                                                        vm_weld.Part0 = clone_root
+                                                        vm_weld.Part1 = item_root
+                                                        vm_weld.Parent = clone_root
+                                                end
+
+                                                clone.Parent = item
+                                                skin_container = clone
+                                        end
+                                end
+
+                                -- Make sure all visual parts in cloned skin container are visible & scaled
+                                if skin_container then
+                                        local mult = knife_scale
+                                        for _, desc in ipairs(skin_container:GetDescendants()) do
+                                                if desc:IsA("BasePart") and desc.Name ~= "ItemRoot" then
+                                                        desc.Transparency = 0
+                                                        if not desc:GetAttribute("BaseSize") then
+                                                                desc:SetAttribute("BaseSize", desc.Size)
+                                                        end
+                                                        local base_size = desc:GetAttribute("BaseSize")
+                                                        if base_size then
+                                                                local target_size = Vector3.new(base_size.X * mult, base_size.Y * mult, base_size.Z * mult)
+                                                                if (desc.Size - target_size).Magnitude > 0.001 then
+                                                                        pcall(function() desc.Size = target_size end)
+                                                                end
+                                                        end
+                                                elseif desc:IsA("BasePart") and desc.Name == "ItemRoot" then
+                                                        desc.Transparency = 1
+                                                end
+                                        end
+                                end
+                        end
+                end)
+        end)
+
+        -- unload: refs go back to their originals and the cloned containers are
+        -- destroyed, so unload returns the inventory + viewmodel to vanilla
+        cheat.utility.on_unload(function()
+                selected_skin = "None"
+                cleanup_pending = false
+                pcall(function()
+                        local pfolder = ReplicatedStorage:FindFirstChild("Players") and ReplicatedStorage.Players:FindFirstChild(LocalPlayer.Name)
+                        local inv = pfolder and pfolder:FindFirstChild("Inventory")
+                        if inv then
+                                for _, item in ipairs(inv:GetChildren()) do
+                                        if item:IsA("ObjectValue") and original_melee_refs[item.Name] then
+                                                pcall(function() item.Value = original_melee_refs[item.Name] end)
+                                        end
+                                end
+                        end
+                end)
+                pcall(function()
+                        local camera = workspace.CurrentCamera
+                        local viewmodel = camera and (camera:FindFirstChild("ViewModel") or camera:FindFirstChildOfClass("Model"))
+                        local item = viewmodel and viewmodel:FindFirstChild("Item")
+                        if item then
+                                destroy_skin_containers(item)
+                        end
+                end)
+                table.clear(original_melee_refs)
+        end)
+
+        -- ui: Visuals > Misc > Local (the same section the Gun changer / Arm
+        -- changer / Viewmodel changer live in). the picker offers the same
+        -- melee list as the pin.reta build, extended with whatever melee
+        -- entries this game's ItemsList actually carries.
+        local melee_values = {"None"}
+        do
+                local seen = {None = true}
+                local list = ReplicatedStorage:FindFirstChild("ItemsList")
+                if list then
+                        for _, entry in ipairs(list:GetChildren()) do
+                                local props = entry:FindFirstChild("ItemProperties")
+                                local itype = props and tostring(props:GetAttribute("ItemType") or ""):lower() or ""
+                                local islot = props and tostring(props:GetAttribute("Slot") or ""):lower() or ""
+                                local lname = entry.Name:lower()
+                                local named = lname:find("knife") or lname:find("cleaver") or lname:find("axe") or lname:find("crowbar") or lname:find("karambit") or entry.Name == "DV2"
+                                if not seen[entry.Name] and (itype:find("melee") or islot:find("melee") or named) then
+                                        seen[entry.Name] = true
+                                        melee_values[#melee_values + 1] = entry.Name
+                                end
+                        end
+                end
+                -- pin.reta fallback list: entries the local ItemsList does not
+                -- carry are appended so the picker still offers them
+                for _, name in ipairs({"Karambit", "ButterflyKnife", "IceAxe", "PlasmaNinjato", "Greatsword", "Longsword", "Cutlass", "IceDagger", "M9Fade", "M9XR7", "AnarchyTomahawk", "FlipKnifeShark", "Kukri", "Scythe", "GoldenDV2"}) do
+                        if not seen[name] then
+                                seen[name] = true
+                                melee_values[#melee_values + 1] = name
+                        end
+                end
+        end
+
+        lclsec:Dropdown({Name = "Knife skin", Values = melee_values, Value = "None", Flag = "knife_skin", Multi = false, Callback = function(str)
+                local next_skin = str or "None"
+                if next_skin == selected_skin then return end
+                selected_skin = next_skin
+                if selected_skin == "None" then
+                        -- refs go back instantly; the cloned viewmodel containers
+                        -- are cleaned by the next pass (cleanup_pending)
+                        cleanup_pending = true
+                        pcall(apply_native_melee_skin, "None")
+                else
+                        cleanup_pending = false
+                        applied_character = nil
+                        last_applied = next_skin
+                        pcall(apply_native_melee_skin, selected_skin)
+                end
+        end})
+        lclsec:Slider({Name = "Knife scale", Min = 5, Max = 30, Float = 0.1, Value = 10, Flag = "knife_scale", Callback = function(num)
+                knife_scale = num / 10
+        end})
+end
+
+-- ======================================================================
+-- v23.19 late block: pin.reta "Corner shoot" + manipulation controls.
+-- ui built LAST (after the v23.18 knife swapper) so existing config
+-- element ids (moneyblox_N) never shift - same rule as every appended
+-- feature. the 6 new flags (corner_shoot / corner_shoot_range /
+-- corner_multiscan / manip_max_offset / manip_underground /
+-- manip_multiscan) did not exist before, so old configs load exactly as
+-- before (LoadConfig skips unknown flags) and new ones save / reload
+-- normally. "Manipulation" (Gun mods) keeps its original flag and drives
+-- its dependents through cheat.manip_controls.
+-- ======================================================================
+do
+        local mscsec = ui.sections.aimbot_misc
+
+        -- "Corner shoot" (the pin.reta V2 Hitscan solver): double-validated
+        -- target-relative origin - eye -> candidate clear, candidate -> body
+        -- hit. the range slider scales the offset grid (1-8 studs).
+        local corner_range_slider, corner_multiscan_toggle = nil, nil
+        mscsec:Toggle({Name = "Corner shoot", Value = false, Flag = "corner_shoot", Callback = function(bool)
+                cheat.corner_shoot_enabled = bool
+                local vis = bool and true or false
+                for _, ctl in pairs(cheat.corner_controls or {}) do
+                        pcall(function() ctl.State(vis) end)
+                end
+        end})
+        corner_range_slider = mscsec:Slider({Name = "Corner shoot range", Min = 1, Max = 8, Float = 1, Value = cheat.corner_shoot_range, Suffix = " studs", Flag = "corner_shoot_range", Callback = function(num)
+                cheat.corner_shoot_range = num
+        end})
+        corner_multiscan_toggle = mscsec:Toggle({Name = "Corner shoot multiscan", Value = false, Flag = "corner_multiscan", Callback = function(bool)
+                cheat.corner_multiscan = bool
+        end})
+        cheat.corner_controls = { corner_range_slider, corner_multiscan_toggle }
+
+        -- "Manipulation" dependents (the pin.reta fixed-point catalog): max
+        -- offset (1-50 studs), underground points, multiscan. the toggle
+        -- itself is the existing Gun mods one - wired up in place.
+        local manip_offset_slider, manip_underground_toggle, manip_multiscan_toggle = nil, nil, nil
+        manip_offset_slider = mscsec:Slider({Name = "Manipulation offset", Min = 1, Max = 50, Float = 1, Value = cheat.manip_max_offset, Suffix = " studs", Flag = "manip_max_offset", Callback = function(num)
+                cheat.manip_max_offset = num
+        end})
+        manip_underground_toggle = mscsec:Toggle({Name = "Manipulation underground points", Value = false, Flag = "manip_underground", Callback = function(bool)
+                cheat.manip_underground = bool
+        end})
+        manip_multiscan_toggle = mscsec:Toggle({Name = "Manipulation multiscan", Value = true, Flag = "manip_multiscan", Callback = function(bool)
+                cheat.manip_multiscan = bool
+        end})
+        cheat.manip_controls = { manip_offset_slider, manip_underground_toggle, manip_multiscan_toggle }
+
+        -- hidden until their parent toggle is on (same State() mechanism as
+        -- every other dependent control in this ui); "Manipulation multiscan"
+        -- is created LAST so the v23.19 autoload settle check can wait for it
+        for _, ctl in cheat.corner_controls do
+                ctl.State(false)
+        end
+        for _, ctl in cheat.manip_controls do
+                ctl.State(false)
+        end
 end

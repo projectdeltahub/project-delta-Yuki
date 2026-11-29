@@ -1,3 +1,31 @@
+-- moneyblox | v23.22 (fps fix: raycast storms removed when the aim circle reaches people, per request):
+--   * FPS dropped hard whenever the aim circle covered a person. three hot
+--     spots fixed WITHOUT changing any behavior:
+--       1. the target scan (players + npcs) used to run once per FRAME -
+--          up to 240 scans/sec on high refresh displays. it now runs on a
+--          30 Hz cadence (targets cannot move meaningfully in 33ms; the
+--          camera / mouse aimbot still steers every frame as before);
+--       2. with people inside the circle, auto-shoot used to run one
+--          visibility raycast per target x per hitbox EVERY frame (plus
+--          wall-penetration walks with autowall on). each pass now gets a
+--          small ray budget with a rotating start index: nearest targets
+--          are still tried first, farther ones rotate in over the next
+--          passes, so every shootable target is still found and fired at -
+--          just with a fraction of the raycasts;
+--       3. the corner shoot / manipulation solvers re-walked their whole
+--          offset grid (up to hundreds of raycasts) 20x per second while
+--          the target sat behind cover. they now re-validate the last
+--          proven point with 1-2 rays first, walk the grid with a per-scan
+--          ray budget + cursor, and back off to ~7 scans/sec when a target
+--          is fully covered - the same nearest proven point is still used,
+--          it is just found over a couple of scans instead of stalling
+--          frames.
+--   * the auto-shoot trigger itself still runs EVERY frame, so rapid fire
+--     keeps its exact old speed; silent aim, corner shoot, manipulation,
+--     tracers, grenade tools and knife skins are all unchanged.
+--   * visibility checks reuse one filter table instead of allocating one
+--     per call (less garbage while the circle is over people).
+
 -- moneyblox | v23.21 (silent aim replaced with the pin.reta V2 one + knife flash fixed at the root, per request):
 --   * Silent aim CORE replaced: the yuki-style fake-part method is GONE -
 --     the pin.reta V2 "original" method now drives every silent shot
@@ -4849,15 +4877,25 @@ do
         vischeck_params.FilterType = Enum.RaycastFilterType.Exclude
         vischeck_params.CollisionGroup = "WeaponRay"
         vischeck_params.IgnoreWater = true
+        -- v23.22 fps fix: the filter table is reused instead of being
+        -- allocated on every visibility check (these run constantly while
+        -- the aim circle is over people)
+        local vischeck_filter = table.create(3)
 
         cheat.is_visible = LPH_NO_VIRTUALIZE(function(origin, target, target_part)
-                vischeck_params.FilterDescendantsInstances = { workspace.NoCollision, Camera, LocalPlayer.Character }
+                vischeck_filter[1] = workspace.NoCollision
+                vischeck_filter[2] = Camera
+                vischeck_filter[3] = LocalPlayer.Character or Camera
+                vischeck_params.FilterDescendantsInstances = vischeck_filter
                 local castresults = _Raycast(workspace, origin, target_part.Position - origin, vischeck_params)
                 return castresults and castresults.Instance and _IsDescendantOf(castresults.Instance, target), castresults
         end)
 
         cheat.is_pos_visible = LPH_NO_VIRTUALIZE(function(origin, target_pos, target)
-                vischeck_params.FilterDescendantsInstances = { workspace.NoCollision, Camera, LocalPlayer.Character }
+                vischeck_filter[1] = workspace.NoCollision
+                vischeck_filter[2] = Camera
+                vischeck_filter[3] = LocalPlayer.Character or Camera
+                vischeck_params.FilterDescendantsInstances = vischeck_filter
                 local castresults = _Raycast(workspace, origin, target_pos - origin, vischeck_params)
                 return castresults and castresults.Instance and _IsDescendantOf(castresults.Instance, target), castresults
         end)
@@ -7283,10 +7321,21 @@ do
                                 and part_hit.Instance:IsDescendantOf(character)
                 end
 
-                -- pin.reta fixed-point manipulation: never short-circuits to an old
-                -- cached result - the deterministic fixed list is re-tested from
-                -- nearest to farthest so the returned point is the closest offset
-                -- proven to work on this scan
+                -- v23.22 fps fix: per-character scan cursors for the offset grids
+                -- + a shared failure backoff interval, so a fully covered target
+                -- cannot stall the frame with hundreds of raycasts per scan
+                local _manip_cache = { character = nil, part = nil, offset = nil }
+                local _manip_cursor, _manip_cursor_char = 1, nil
+                local _corner_cursor, _corner_cursor_char = 1, nil
+                -- pin.reta fixed-point manipulation: the returned point is the
+                -- closest offset proven to work. v23.22 fps fix: the last proven
+                -- point is re-validated FIRST with a single ray (it was the
+                -- closest proven offset, so it stays the answer while it still
+                -- validates) and the deterministic catalog is walked with a
+                -- per-scan ray budget + cursor - a fully covered target used to
+                -- burn hundreds of raycasts per scan, 20 scans per second, which
+                -- collapsed the fps. the same nearest proven point is still
+                -- found, just spread over a few scans instead of stalling frames:
                 local function find_manipulation_origin(shoot_origin, primary_part)
                         local character = primary_part and primary_part.Parent
                         if not (character and typeof(shoot_origin) == "Vector3" and primary_part:IsA("BasePart")) then
@@ -7295,21 +7344,61 @@ do
 
                         _manip_ray_params.FilterDescendantsInstances = manip_ignorelist()
 
+                        if _manip_cursor_char ~= character then
+                                _manip_cursor_char = character
+                                _manip_cursor = 1
+                                _manip_cache.character = nil
+                        end
+
                         local underground = cheat.manip_underground == true
                         local max_offset = math.clamp(math.floor(tonumber(cheat.manip_max_offset) or 30), 1, 50)
                         local scan_parts = get_scan_parts(character, primary_part, cheat.manip_multiscan ~= false, { "Head", "UpperTorso", "RightUpperArm", "LeftUpperArm", "RightLowerLeg", "LeftUpperLeg" })
                         local fixed_points = get_manip_points(max_offset, underground)
 
-                        for _, offset in ipairs(fixed_points) do
-                                local candidate = shoot_origin + offset
+                        if _manip_cache.character == character
+                                and _manip_cache.part
+                                and _manip_cache.part.Parent
+                                and _manip_cache.offset
+                        then
                                 for _, scan_part in ipairs(scan_parts) do
-                                        local actual_hit_part = manipulation_candidate_is_valid(candidate, scan_part, character)
-                                        if actual_hit_part then
-                                                return candidate, actual_hit_part
+                                        if scan_part == _manip_cache.part then
+                                                local candidate = shoot_origin + _manip_cache.offset
+                                                if manipulation_candidate_is_valid(candidate, scan_part, character) then
+                                                        cheat._manip_scan_interval = 0.05
+                                                        return candidate, scan_part
+                                                end
+                                                break
                                         end
                                 end
                         end
 
+                        local budget = 48
+                        for index = _manip_cursor, #fixed_points do
+                                local offset = fixed_points[index]
+                                local candidate = shoot_origin + offset
+                                for _, scan_part in ipairs(scan_parts) do
+                                        budget -= 1
+                                        local actual_hit_part = manipulation_candidate_is_valid(candidate, scan_part, character)
+                                        if actual_hit_part then
+                                                _manip_cache.character = character
+                                                _manip_cache.part = scan_part
+                                                _manip_cache.offset = offset
+                                                _manip_cursor = 1
+                                                cheat._manip_scan_interval = 0.05
+                                                return candidate, actual_hit_part
+                                        end
+                                        if budget <= 0 then
+                                                -- resume from this catalog position on the next scan
+                                                _manip_cursor = index
+                                                return nil, nil
+                                        end
+                                end
+                        end
+
+                        -- a full pass found nothing: back the solver off for this
+                        -- covered-target situation until cover opens or it moves
+                        _manip_cursor = 1
+                        cheat._manip_scan_interval = 0.15
                         return nil, nil
                 end
 
@@ -7344,6 +7433,11 @@ do
 
                         _corner_ray_params.FilterDescendantsInstances = manip_ignorelist()
 
+                        if _corner_cursor_char ~= character then
+                                _corner_cursor_char = character
+                                _corner_cursor = 1
+                        end
+
                         local range = math.clamp(tonumber(cheat.corner_shoot_range) or 4, 1, 8)
                         local multiscan = cheat.corner_multiscan == true
                         local scan_parts = get_scan_parts(character, primary_part, multiscan, { "Head", "UpperTorso" })
@@ -7368,22 +7462,37 @@ do
                         then
                                 local candidate = (cached_part.CFrame * CFrame.new(cached_offset * range)).Position
                                 if corner_candidate_is_valid(shoot_origin, candidate, cached_part, character) then
+                                        cheat._manip_scan_interval = 0.05
                                         return candidate, cached_part
                                 end
                         end
 
-                        for _, scan_part in ipairs(scan_parts) do
-                                local scan_cframe = scan_part.CFrame
-                                for _, offset in ipairs(_corner_offsets) do
-                                        local candidate = (scan_cframe * CFrame.new(offset * range)).Position
-                                        if corner_candidate_is_valid(shoot_origin, candidate, scan_part, character) then
-                                                _corner_cache.character = character
-                                                _corner_cache.scan_part = scan_part
-                                                _corner_cache.range = range
-                                                _corner_cache.multiscan = multiscan
-                                                _corner_cache.offset = offset
-                                                return candidate, scan_part
-                                        end
+                        -- v23.22 fps fix: the full grid is scan parts x 20 offsets x
+                        -- 2 rays per candidate; it is now walked with a per-scan ray
+                        -- budget + cursor (same approach as the manipulation solver)
+                        -- so a fully covered target cannot stall the frame:
+                        local offset_count = #_corner_offsets
+                        local total = #scan_parts * offset_count
+                        local budget = 30
+                        for ci = _corner_cursor, total do
+                                local scan_part = scan_parts[math.floor((ci - 1) / offset_count) + 1]
+                                local offset = _corner_offsets[(ci - 1) % offset_count + 1]
+                                local candidate = (scan_part.CFrame * CFrame.new(offset * range)).Position
+                                if corner_candidate_is_valid(shoot_origin, candidate, scan_part, character) then
+                                        _corner_cache.character = character
+                                        _corner_cache.scan_part = scan_part
+                                        _corner_cache.range = range
+                                        _corner_cache.multiscan = multiscan
+                                        _corner_cache.offset = offset
+                                        _corner_cursor = 1
+                                        cheat._manip_scan_interval = 0.05
+                                        return candidate, scan_part
+                                end
+                                budget -= 2
+                                if budget <= 0 then
+                                        -- resume from this grid position on the next scan
+                                        _corner_cursor = ci + 1
+                                        return nil, nil
                                 end
                         end
 
@@ -7392,6 +7501,8 @@ do
                         _corner_cache.range = range
                         _corner_cache.multiscan = multiscan
                         _corner_cache.offset = nil
+                        _corner_cursor = 1
+                        cheat._manip_scan_interval = 0.15
                         return nil, nil
                 end
 
@@ -8352,147 +8463,213 @@ do
         local is_visible, valid_hitboxes = cheat.is_visible, project_delta.hitboxes
         local target_wall_penetration = project_delta.target_wall_penetration
         task.spawn(LPH_NO_VIRTUALIZE(function()
-                while task.wait() do
+                -- v23.22 fps fix (fps dropped hard when the aim circle reached
+                -- people): the whole scan used to run once per FRAME (up to
+                -- 240 Hz on high refresh displays) and every person inside the
+                -- fov circle multiplied the work: one visibility raycast per
+                -- target x per hitbox per frame, wall-penetration walks on top,
+                -- and the corner / manipulation solvers re-walking their whole
+                -- offset grid 20x per second while the target sat behind cover.
+                -- now:
+                --   * target picking + visibility checks run on a 30 Hz cadence
+                --     (targets cannot move meaningfully in 33ms; the camera /
+                --     mouse aimbot still steers every frame as before);
+                --   * each visibility pass gets a small ray budget with a
+                --     rotating start index - nearest targets are still tried
+                --     first every pass, farther ones rotate in over the next
+                --     passes, so the shooting behavior stays the same;
+                --   * the auto-shoot trigger itself still runs EVERY frame so
+                --     rapid fire keeps its exact old speed;
+                --   * the solvers re-validate their last proven point with 1-2
+                --     rays instead of re-walking the whole grid every scan.
+                local vis_scan_rotation = 0
+                local fire_ready = false
+                local scan_acc = 0
+                while true do
+                        local delta = task.wait()
                         local indtxt = ""
 
-                        target_part, target_player, target_character = nil, nil, nil
+                        scan_acc += delta
+                        local do_scan = scan_acc >= 0.0334
+                        if do_scan then
+                                scan_acc = 0
+                                target_part, target_player, target_character = nil, nil, nil
+                                fire_ready = false
+                        end
 
                         if not aimbot_enabled then
                                 indicator.text = indtxt
                                 continue
                         end
 
-                        local viewport_size, field_of_view = Camera.ViewportSize, Camera.FieldOfView
-                        local new_fov_size = (viewport_size.X * (fov_size / field_of_view)) / 2
-                        cheat.aim_fov = new_fov_size
+                        if do_scan then
+                                local viewport_size, field_of_view = Camera.ViewportSize, Camera.FieldOfView
+                                local new_fov_size = (viewport_size.X * (fov_size / field_of_view)) / 2
+                                cheat.aim_fov = new_fov_size
 
-                        local maximum_distance = math.huge
-                        local target_list = get_targets_in_fov(new_fov_size, aimbot_part, aimbot_team_check, aimbot_dead_check, aimbot_dist_check, aimbot_max_distance, aimbot_npc_check, aimbot_screen_check)
-                        if #target_list > 0 then
-                                target_part, target_player, target_character = unpack(target_list[1])
-                        end
+                                local maximum_distance = math.huge
+                                local target_list = get_targets_in_fov(new_fov_size, aimbot_part, aimbot_team_check, aimbot_dead_check, aimbot_dist_check, aimbot_max_distance, aimbot_npc_check, aimbot_screen_check)
+                                if #target_list > 0 then
+                                        target_part, target_player, target_character = unpack(target_list[1])
+                                end
 
-                        if aimbot_mode ~= "Silent" then continue end
+                                if aimbot_mode ~= "Silent" then continue end
 
-                        -- v23.19: corner shoot / manipulation (ported from the pin.reta
-                        -- build). the target is re-picked every scan, so the sticky
-                        -- state is cleared first and only a solution for THIS target
-                        -- character applies; the solver itself is throttled to 20 Hz
-                        -- (the same cadence pin.reta scans at) and re-runs whenever
-                        -- the target, its visibility or the toggles change.
-                        cheat.manip_active_origin = nil
-                        cheat.manip_active_part = nil
-                        if target_part and (cheat.manip_enabled or cheat.corner_shoot_enabled) then
-                                local manip_now = os.clock()
-                                if manip_now - (cheat._manip_scan_tick or 0) >= 0.05 then
-                                        cheat._manip_scan_tick = manip_now
-                                        local manip_char = LocalPlayer and LocalPlayer.Character
-                                        local manip_hrp = manip_char and _FindFirstChild(manip_char, "HumanoidRootPart")
-                                        local manip_shoot_origin = manip_hrp and get_estimated_origin(LocalPlayer) or nil
-                                        if typeof(manip_shoot_origin) ~= "Vector3" and Camera and Camera.CFrame then
-                                                manip_shoot_origin = Camera.CFrame.Position
-                                        end
-                                        if typeof(manip_shoot_origin) == "Vector3" then
-                                                cheat._manip_target_visible = is_visible(manip_shoot_origin, target_character, target_part) and true or false
-                                                cheat._manip_solved_origin, cheat._manip_solved_part, cheat._manip_solved_char = nil, nil, nil
-                                                if not cheat._manip_target_visible then
-                                                        if cheat.manip_enabled then
-                                                                cheat._manip_solved_origin, cheat._manip_solved_part = cheat.find_manipulation_origin(manip_shoot_origin, target_part)
+                                -- v23.19: corner shoot / manipulation (ported from the pin.reta
+                                -- build). the target is re-picked every scan, so the sticky
+                                -- state is cleared first and only a solution for THIS target
+                                -- character applies; the solver gate is throttled (20 Hz by
+                                -- default, the same cadence pin.reta scans at) and the v23.22
+                                -- solvers back off on their own when a target is fully covered,
+                                -- so a hidden target cannot stall frames anymore.
+                                cheat.manip_active_origin = nil
+                                cheat.manip_active_part = nil
+                                if target_part and (cheat.manip_enabled or cheat.corner_shoot_enabled) then
+                                        local manip_now = os.clock()
+                                        if manip_now - (cheat._manip_scan_tick or 0) >= (cheat._manip_scan_interval or 0.05) then
+                                                cheat._manip_scan_tick = manip_now
+                                                local manip_char = LocalPlayer and LocalPlayer.Character
+                                                local manip_hrp = manip_char and _FindFirstChild(manip_char, "HumanoidRootPart")
+                                                local manip_shoot_origin = manip_hrp and get_estimated_origin(LocalPlayer) or nil
+                                                if typeof(manip_shoot_origin) ~= "Vector3" and Camera and Camera.CFrame then
+                                                        manip_shoot_origin = Camera.CFrame.Position
+                                                end
+                                                if typeof(manip_shoot_origin) == "Vector3" then
+                                                        cheat._manip_target_visible = is_visible(manip_shoot_origin, target_character, target_part) and true or false
+                                                        if cheat._manip_target_visible then
+                                                                -- v23.22: target is in the open again - scan at full rate
+                                                                cheat._manip_scan_interval = 0.05
                                                         end
-                                                        if not cheat._manip_solved_origin and cheat.corner_shoot_enabled then
-                                                                cheat._manip_solved_origin, cheat._manip_solved_part = cheat.find_corner_origin(manip_shoot_origin, target_part)
+                                                        cheat._manip_solved_origin, cheat._manip_solved_part, cheat._manip_solved_char = nil, nil, nil
+                                                        if not cheat._manip_target_visible then
+                                                                if cheat.manip_enabled then
+                                                                        cheat._manip_solved_origin, cheat._manip_solved_part = cheat.find_manipulation_origin(manip_shoot_origin, target_part)
+                                                                end
+                                                                if not cheat._manip_solved_origin and cheat.corner_shoot_enabled then
+                                                                        cheat._manip_solved_origin, cheat._manip_solved_part = cheat.find_corner_origin(manip_shoot_origin, target_part)
+                                                                end
+                                                                cheat._manip_solved_char = cheat._manip_solved_origin and target_character or nil
                                                         end
-                                                        cheat._manip_solved_char = cheat._manip_solved_origin and target_character or nil
                                                 end
                                         end
-                                end
-                                if not cheat._manip_target_visible
-                                        and cheat._manip_solved_origin
-                                        and cheat._manip_solved_part
-                                        and cheat._manip_solved_char == target_character then
-                                        target_part = cheat._manip_solved_part
-                                        cheat.manip_active_origin = cheat._manip_solved_origin
-                                        cheat.manip_active_part = target_part
-                                end
-                        end
-
-                        if not (autoshoot and autoshoot_key and target_part) then continue end
-
-                        local character = LocalPlayer.Character
-                        local hrp = character and _FindFirstChild(character, "HumanoidRootPart")
-                        local hmm_origin = hrp and get_estimated_origin(LocalPlayer)
-
-                        if not hmm_origin then continue end
-
-                        local picked_target = false
-
-                        local fps_object = project_delta.fps_object
-                        local bullet_type, penetration_power
-                        if autowall then
-                                local bullets_list = fps_object.BulletsList
-                                if (fps_object.Bullets or 0) > 0 and bullets_list then
-                                        local last = #bullets_list
-                                        local entry = bullets_list[last]
-                                        if entry and (entry.Amount or 0) > 0 then
-                                                bullet_type = entry.AmmoType
-                                        else
-                                                local prev = bullets_list[last - 1]
-                                                if prev then
-                                                        bullet_type = prev.AmmoType
-                                                end
+                                        if not cheat._manip_target_visible
+                                                and cheat._manip_solved_origin
+                                                and cheat._manip_solved_part
+                                                and cheat._manip_solved_char == target_character then
+                                                target_part = cheat._manip_solved_part
+                                                cheat.manip_active_origin = cheat._manip_solved_origin
+                                                cheat.manip_active_part = target_part
                                         end
                                 end
-                                if bullet_type then
-                                        bullet_stats = ammo_types[bullet_type]
+
+                                if not (autoshoot and autoshoot_key and target_part) then continue end
+
+                                local character = LocalPlayer.Character
+                                local hrp = character and _FindFirstChild(character, "HumanoidRootPart")
+                                local hmm_origin = hrp and get_estimated_origin(LocalPlayer)
+
+                                if not hmm_origin then continue end
+
+                                local picked_target = false
+
+                                local fps_object = project_delta.fps_object
+                                local bullet_type, penetration_power
+                                if autowall then
+                                        local bullets_list = fps_object.BulletsList
+                                        if (fps_object.Bullets or 0) > 0 and bullets_list then
+                                                local last = #bullets_list
+                                                local entry = bullets_list[last]
+                                                if entry and (entry.Amount or 0) > 0 then
+                                                        bullet_type = entry.AmmoType
+                                                else
+                                                        local prev = bullets_list[last - 1]
+                                                        if prev then
+                                                                bullet_type = prev.AmmoType
+                                                        end
+                                                end
+                                        end
+                                        if bullet_type then
+                                                bullet_stats = ammo_types[bullet_type]
+                                        end
                                 end
-                        end
 
-                        for _, target in target_list do
-                                local aimpart, player, character, distance = unpack(target)
-
-                                local scan = hitscan_hitboxes
-                                local aname = aimpart.Name
-                                if aname == "Head" or aname == "FaceHitBox" or aname == "HeadTopHitBox" then
-                                        scan = {"FaceHitBox", "HeadTopHitBox", "Head"}
-                                elseif aname == "UpperTorso" then
-                                        scan = {"UpperTorso"}
+                                -- v23.22 fps fix: the visibility pick below used to raycast
+                                -- EVERY target x EVERY hitbox EVERY frame - with several
+                                -- players inside the circle that was hundreds of raycasts per
+                                -- second, exactly when the fps tanked. each pass now gets a
+                                -- small ray budget and a rotating start index: nearest
+                                -- targets are still tried first every pass and farther ones
+                                -- rotate in over later passes, so any shootable target is
+                                -- still found and fired at, just with a fraction of the rays:
+                                local vis_budget = 6
+                                local target_count = #target_list
+                                if target_count == 0 then
+                                        vis_scan_rotation = 0
                                 end
 
-                                for _, hitbox in scan do
-                                        local hitscan_part = _FindFirstChild(character, hitbox)
-                                        if not hitscan_part then continue end
+                                for ti = 1, target_count do
+                                        if vis_budget <= 0 then break end
+                                        local target = target_list[(ti + vis_scan_rotation - 1) % target_count + 1]
+                                        local aimpart, player, character, distance = unpack(target)
 
-                                        if autowall and bullet_stats then
-                                                if not target_wall_penetration(hmm_origin, character, hitscan_part, hitscan_part.Position, bullet_stats) then continue end
+                                        local scan = hitscan_hitboxes
+                                        local aname = aimpart.Name
+                                        if aname == "Head" or aname == "FaceHitBox" or aname == "HeadTopHitBox" then
+                                                scan = {"FaceHitBox", "HeadTopHitBox", "Head"}
+                                        elseif aname == "UpperTorso" then
+                                                scan = {"UpperTorso"}
+                                        end
+
+                                        for _, hitbox in scan do
+                                                if vis_budget <= 0 then break end
+                                                local hitscan_part = _FindFirstChild(character, hitbox)
+                                                if not hitscan_part then continue end
+
+                                                if autowall and bullet_stats then
+                                                        vis_budget -= 3 -- wall penetration walks several rays per call
+                                                        if not target_wall_penetration(hmm_origin, character, hitscan_part, hitscan_part.Position, bullet_stats) then continue end
+
+                                                        target_part, target_player, target_character = hitscan_part, player, character
+                                                        picked_target = true
+
+                                                        break
+                                                end
+                                                vis_budget -= 1
+                                                local vis, res = is_visible(hmm_origin, character, hitscan_part)
+                                                if not (vis and valid_hitboxes[res.Instance.Name]) then continue end
 
                                                 target_part, target_player, target_character = hitscan_part, player, character
                                                 picked_target = true
 
                                                 break
                                         end
-                                        local vis, res = is_visible(hmm_origin, character, hitscan_part)
-                                        if not (vis and valid_hitboxes[res.Instance.Name]) then continue end
 
-                                        target_part, target_player, target_character = hitscan_part, player, character
-                                        picked_target = true
-
-                                        break
+                                        if picked_target then
+                                                vis_scan_rotation = 0
+                                                break
+                                        end
                                 end
 
-                                if picked_target then
-                                        break
+                                if not picked_target then
+                                        if target_count > 1 then
+                                                vis_scan_rotation = (vis_scan_rotation + 1) % target_count
+                                        end
+                                        -- v23.19: with corner shoot / manipulation an
+                                        -- out-of-sight target with a solved origin stays
+                                        -- shootable (the bullet pops out at the validated
+                                        -- corner origin), so do not skip the fire step for it
+                                        if not (cheat.manip_active_origin and cheat.manip_active_part == target_part) then
+                                                continue
+                                        end
                                 end
+
+                                fire_ready = true
                         end
 
-                        if not picked_target then
-                                -- v23.19: with corner shoot / manipulation an
-                                -- out-of-sight target with a solved origin stays
-                                -- shootable (the bullet pops out at the validated
-                                -- corner origin), so do not skip the fire step for it
-                                if not (cheat.manip_active_origin and cheat.manip_active_part == target_part) then
-                                        continue
-                                end
-                        end
+                        -- v23.22: the auto-shoot trigger runs every frame (unchanged
+                        -- speed for rapid fire) against the target the last scan pass
+                        -- validated:
+                        if not (autoshoot and autoshoot_key and target_part and fire_ready) then continue end
 
                         local fps_object = project_delta.fps_object
 

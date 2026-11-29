@@ -1,3 +1,84 @@
+-- moneyblox | v23.24 (knife skin ROOT fix - the default knife can never stick again):
+--   * FIX "มีดบัค" for real this time. the surviving default-knife report had a
+--     structural cause the v23.21-23 fixes never addressed: the skin pass looked
+--     the clone model up with ONE exact FindFirstChild in
+--     ReplicatedStorage.ItemsListModels - and the picked skin name and the model
+--     folder name do not always agree (the game item reads "Butterfly Zenith",
+--     the model folder is "ButterflyKnife"). on a miss the pass refused to hide
+--     anything and the default knife stayed visible forever - exactly the
+--     screenshot the user sent. v23.24 resolves the template through every place
+--     this game keeps melee models (ItemsListModels exact / normalized /
+--     fuzzy-prefix match, the ItemsList entry itself, the Skins folder, one
+--     cached bounded recursive sweep) and caches the hit per skin name.
+--   * the gun-veto gate can no longer misfire on knives: strong gun names
+--     (receiver / barrel / picatinny / muzzle / handguard / makarov / mosin /
+--     shotgun / m4 / mag) still veto instantly, weak names (slide / stock /
+--     sight / bolt) only veto when the item has NO melee-shaped part at all,
+--     and the over-generic "front" / "ak" names are gone (they matched
+--     butterfly-knife handle and arm part names and vetoed the whole pass).
+--   * game-native melee models the game builds inside the viewmodel Item after
+--     the native swap (e.g. a model named "Butterfly Zenith") are hidden AND
+--     saved alongside the direct default parts, so they never render next to
+--     the clone and never get lost invisible on restore.
+--   * parts hidden by the instant DescendantAdded watcher are saved into
+--     saved_default_parts too - previously they bypassed the save and a later
+--     restore (missing template, skin -> None, unload) left the knife
+--     invisible forever (the second bug shape seen in the user's clip).
+--   * the instant pass is retried on the next two heartbeats after the item
+--     appears: the game can stream ItemRoot / default parts in over several
+--     frames, and the first pass could run before they existed.
+--   * switching the skin back to "None" cleans the clone up the SAME frame
+--     while a knife is held (the old flow only cleaned on the next gun equip).
+--   * clone hygiene: scripts inside the cloned template are destroyed (the
+--     native swap already makes the game run its own scripts natively - the
+--     clone must stay inert), and BasePart-only templates get wrapped in a
+--     Model so the container logic is identical either way.
+--   * NEW "Knife skin debug" toggle (Visuals > Misc > Local, default off):
+--     prints one console line per viewmodel item (structure / gate / template)
+--     and one per apply, so a remaining case can be reported with one
+--     screenshot of the F9 console. a missing template also shows a one-time
+--     on-screen notification naming the skin it could not find.
+--     TARGET HELI, silent aim, tracers, curved bullets, FPS fix, changers:
+--     all unchanged.
+-- moneyblox | v23.23 (TARGET HELI ported + knife switch made instant, per request):
+--   * NEW "Target heli" (Combat > Misc, right under the Checks dropdown - the
+--     pin.reta V2 "target heli" toggle, ported per request): with it on, the
+--     vehicle NPCs MI24V / BTR80 become valid aimbot / silent aim targets:
+--       - they carry no HumanoidRootPart / Humanoid, so the aim part is the
+--         vehicle's CollisionPilot / Mi24_Prop_M (PrimaryPart fallback) - the
+--         exact parts the reference script picks;
+--       - the humanoid health check is replaced by the vehicle's Health
+--         attribute when Dead check is on;
+--       - CollisionPilot / Mi24_Prop_M are added to the valid hit surface
+--         whitelist (auto-wall works on the vehicle), the visibility pick
+--         accepts any part of the vehicle model, and the corner shoot /
+--         manipulation solvers already run on any part of the model, so cover
+--         behavior is identical to players;
+--       - silent aim / force-hit / tracers / FireProjectile re-aim need no
+--         change: they all run on the picked target part, which is now the
+--         heli part. with the toggle off nothing changes at all (the vehicles
+--         were already skipped because of the missing HumanoidRootPart).
+--   * FIX "knife skin changes slowly": EquippedSlot / EquippedTool are
+--     SERVER-authored - on every equip the viewmodel builds first while those
+--     values still describe the PREVIOUS item for a whole network round trip.
+--     during that window the v23.21 decisive gate answered "not melee", the
+--     instant pass was skipped, and the default knife stayed visible until the
+--     fresh value arrived (then the 0.1s poller applied the skin - the slow
+--     switch). the gate is now freshness-aware:
+--       - gun-shaped items are checked FIRST and can never be skinned;
+--       - stale slot evidence (written before the current viewmodel item
+--         appeared) no longer vetoes the skin pass - the item shape decides;
+--       - the frame the fresh slot values DO arrive, the pass runs
+--         immediately instead of waiting for the poller;
+--       - re-equips that repopulate the same Item instance refresh the item
+--         clock (item.ChildAdded), and picking another skin re-runs the pass
+--         the same frame instead of waiting up to 0.1s.
+--   * the aimbot target HUD now reads the vehicle Health attribute for heli
+--     targets instead of showing 0/100.
+--   * no config flags changed, no element ids shifted - old configs load
+--     exactly as before (the single new flag aimbot_target_heli saves and
+--     reloads normally).
+
 -- moneyblox | v23.22 (fps fix: raycast storms removed when the aim circle reaches people, per request):
 --   * FPS dropped hard whenever the aim circle covered a person. three hot
 --     spots fixed WITHOUT changing any behavior:
@@ -2807,7 +2888,7 @@ local Library, Utility = LPH_JIT(function()
                         end
                 end
                 Library.LastSaveSkipped = skipped
-                Config["_build"] = "moneyblox v23.19"
+                Config["_build"] = "moneyblox v23.24"
                 return HttpService:JSONEncode(Config)
         end
 
@@ -3089,6 +3170,10 @@ local project_delta = {
                 "LeftFoot"
         },
         hitboxes = {
+                -- v23.23: vehicle aim parts (Target heli) count as valid hit
+                -- surfaces for the auto-wall / visibility checks
+                ["CollisionPilot"] = true,
+                ["Mi24_Prop_M"] = true,
                 ["FaceHitBox"] = true,
                 ["HeadTopHitBox"] = true,
                 ["Head"] = true,
@@ -5663,6 +5748,10 @@ end
 
 local hit_chances = {Head = 100, UpperTorso = 100}
 
+-- v23.23: the vehicle NPCs the "Target heli" toggle adds to the aimbot scan
+-- (the same models the reference script treats as heli targets)
+local heli_model_names = { MI24V = true, BTR80 = true }
+
 local get_targets_in_fov = LPH_NO_VIRTUALIZE(function(
         fov_size,
         aimbot_part,
@@ -5671,7 +5760,8 @@ local get_targets_in_fov = LPH_NO_VIRTUALIZE(function(
         aimbot_dist_check,
         aimbot_max_distance,
         aimbot_npc_check,
-        aimbot_screen_check
+        aimbot_screen_check,
+        aimbot_target_heli
 )
         local player_list = Players:GetPlayers()
         local target_list = table.create(#player_list)
@@ -5737,7 +5827,7 @@ local get_targets_in_fov = LPH_NO_VIRTUALIZE(function(
                 ).Magnitude
 
                 if (aimbot_screen_check or on_screen) and distance <= maximum_distance then
-                        table.insert(target_list, {mainpart, player, character, distance})
+                        table.insert(target_list, {mainpart, player, character, distance, false})
                 end
         end
 
@@ -5750,16 +5840,40 @@ local get_targets_in_fov = LPH_NO_VIRTUALIZE(function(
 
         for _, aizone in project_delta.aizones:GetChildren() do
                 for _, npc in aizone:GetChildren() do
-                        local root = _FindFirstChild(npc, "HumanoidRootPart")
-                        local humanoid = _FindFirstChildOfClass(npc, "Humanoid")
-                        local npc_parts = (typeof(aimbot_part) == "table" and #aimbot_part > 0) and aimbot_part or {"Head"}
-                        local aimpart = _FindFirstChild(npc, npc_parts[1] or "Head")
-                        local mainpart = aimpart or root
+                        -- v23.23: TARGET HELI - with the toggle on, the vehicle
+                        -- NPCs (MI24V / BTR80) are valid targets: they have no
+                        -- HumanoidRootPart / Humanoid, so the aim part is the
+                        -- vehicle's CollisionPilot / Mi24_Prop_M / PrimaryPart
+                        -- and the humanoid health check is replaced by the
+                        -- vehicle Health attribute. with the toggle off this
+                        -- loop is the exact old behavior (the vehicles were
+                        -- skipped anyway - no HumanoidRootPart).
+                        local is_heli = aimbot_target_heli and heli_model_names[npc.Name] ~= nil
+                        local mainpart
+                        if is_heli then
+                                mainpart = npc:FindFirstChild("CollisionPilot", true)
+                                        or npc:FindFirstChild("Mi24_Prop_M", true)
+                                        or npc.PrimaryPart
+                        else
+                                local root = _FindFirstChild(npc, "HumanoidRootPart")
+                                local npc_parts = (typeof(aimbot_part) == "table" and #aimbot_part > 0) and aimbot_part or {"Head"}
+                                mainpart = _FindFirstChild(npc, npc_parts[1] or "Head") or root
+                        end
 
                         if not (mainpart) then continue end
 
-                        if (aimbot_dead_check) and (not humanoid or humanoid.Health <= 0) then
-                                continue
+                        if (aimbot_dead_check) and not is_heli then
+                                local humanoid = _FindFirstChildOfClass(npc, "Humanoid")
+                                if (not humanoid or humanoid.Health <= 0) then
+                                        continue
+                                end
+                        end
+                        if (aimbot_dead_check) and is_heli then
+                                local heli_hp = npc:GetAttribute("Health")
+                                if heli_hp == nil then heli_hp = mainpart:GetAttribute("Health") end
+                                if heli_hp ~= nil and heli_hp <= 0 then
+                                        continue
+                                end
                         end
                         if (aimbot_dist_check) and ((campos - mainpart.Position).Magnitude > aimbot_max_distance) then
                                 continue
@@ -5773,7 +5887,7 @@ local get_targets_in_fov = LPH_NO_VIRTUALIZE(function(
                         ).Magnitude
 
                         if (aimbot_screen_check or on_screen) and distance <= maximum_distance then
-                                table.insert(target_list, {mainpart, npc, npc, distance})
+                                table.insert(target_list, {mainpart, npc, npc, distance, is_heli})
                         end
                 end
         end
@@ -5809,6 +5923,8 @@ do
         local syncing_hitchance = false
         local head_hitchance_slider, torso_hitchance_slider = nil, nil
         local aimbot_team_check, aimbot_dead_check, aimbot_dist_check, aimbot_max_distance, aimbot_npc_check, aimbot_visible_check, aimbot_screen_check = false, false, false, 600, false, false, false
+        -- v23.23: Target heli state (the ui toggle below feeds get_targets_in_fov)
+        local aimbot_target_heli = false
         local fov_show, fov_color, fov_outline, fov_size, fov_sides = false, Color3.new(1,1,1), false, 100, 67
         local snapline_show, snapline_color = false, Color3.new(1,1,1)
         local autoshoot, autoshoot_key, autowall = false, false, false
@@ -5973,6 +6089,11 @@ do
                         aimbot_dist_check = uhh["dist_check"]
                         aimbot_npc_check = uhh["npc_check"]
                         aimbot_screen_check = uhh["screen_check"]
+                end})
+                -- v23.23: TARGET HELI (the pin.reta "target heli" toggle) - lets
+                -- the aimbot / silent aim target the MI24V / BTR80 vehicles
+                mscsec:Toggle({Name = "Target heli", Value = false, Flag = "aimbot_target_heli", Callback = function(bool)
+                        aimbot_target_heli = bool
                 end})
                 mscsec:Slider({Name = "Max distance", Min = 0, Max = 2000, Float = 10, Value = 200, Flag = "aimbot_max_distance", Callback = function(int)
                         aimbot_max_distance = int * 3
@@ -8508,7 +8629,7 @@ do
                                 cheat.aim_fov = new_fov_size
 
                                 local maximum_distance = math.huge
-                                local target_list = get_targets_in_fov(new_fov_size, aimbot_part, aimbot_team_check, aimbot_dead_check, aimbot_dist_check, aimbot_max_distance, aimbot_npc_check, aimbot_screen_check)
+                                local target_list = get_targets_in_fov(new_fov_size, aimbot_part, aimbot_team_check, aimbot_dead_check, aimbot_dist_check, aimbot_max_distance, aimbot_npc_check, aimbot_screen_check, aimbot_target_heli)
                                 if #target_list > 0 then
                                         target_part, target_player, target_character = unpack(target_list[1])
                                 end
@@ -8612,17 +8733,26 @@ do
                                         local target = target_list[(ti + vis_scan_rotation - 1) % target_count + 1]
                                         local aimpart, player, character, distance = unpack(target)
 
-                                        local scan = hitscan_hitboxes
-                                        local aname = aimpart.Name
-                                        if aname == "Head" or aname == "FaceHitBox" or aname == "HeadTopHitBox" then
-                                                scan = {"FaceHitBox", "HeadTopHitBox", "Head"}
-                                        elseif aname == "UpperTorso" then
-                                                scan = {"UpperTorso"}
+                                        -- v23.23: heli targets carry no player hitboxes -
+                                        -- the picked vehicle part itself is validated
+                                        local is_heli_target = target[5] == true
+
+                                        local scan
+                                        if is_heli_target then
+                                                scan = { aimpart }
+                                        else
+                                                scan = hitscan_hitboxes
+                                                local aname = aimpart.Name
+                                                if aname == "Head" or aname == "FaceHitBox" or aname == "HeadTopHitBox" then
+                                                        scan = {"FaceHitBox", "HeadTopHitBox", "Head"}
+                                                elseif aname == "UpperTorso" then
+                                                        scan = {"UpperTorso"}
+                                                end
                                         end
 
                                         for _, hitbox in scan do
                                                 if vis_budget <= 0 then break end
-                                                local hitscan_part = _FindFirstChild(character, hitbox)
+                                                local hitscan_part = is_heli_target and aimpart or _FindFirstChild(character, hitbox)
                                                 if not hitscan_part then continue end
 
                                                 if autowall and bullet_stats then
@@ -8636,7 +8766,11 @@ do
                                                 end
                                                 vis_budget -= 1
                                                 local vis, res = is_visible(hmm_origin, character, hitscan_part)
-                                                if not (vis and valid_hitboxes[res.Instance.Name]) then continue end
+                                                -- v23.23: vehicle parts are not player hitboxes -
+                                                -- for heli targets the ray alone decides (it must
+                                                -- hit the vehicle model, which is_visible guarantees)
+                                                if not vis then continue end
+                                                if not (is_heli_target or valid_hitboxes[res.Instance.Name]) then continue end
 
                                                 target_part, target_player, target_character = hitscan_part, player, character
                                                 picked_target = true
@@ -8824,6 +8958,19 @@ do
                         if hum then
                                 hp_c = math.floor(hum.Health)
                                 hp_m = math.floor(hum.MaxHealth)
+                        elseif ch then
+                                -- v23.23: vehicle targets (Target heli) carry their
+                                -- health as a Health attribute on the model / root
+                                local vh = ch:GetAttribute("Health")
+                                if vh == nil then
+                                        local vroot = ch.PrimaryPart or ch:FindFirstChild("CollisionPilot", true)
+                                        vh = vroot and vroot:GetAttribute("Health")
+                                end
+                                if vh ~= nil then
+                                        hp_c = math.floor(vh)
+                                        local vroot2 = ch.PrimaryPart or ch:FindFirstChild("CollisionPilot", true)
+                                        hp_m = math.floor(ch:GetAttribute("MaxHealth") or (vroot2 and vroot2:GetAttribute("MaxHealth")) or 1000)
+                                end
                         end
                         local show_hp = cheat.hud.show.hp
                         local show_av = cheat.hud.show.viewport and is_player
@@ -18403,6 +18550,140 @@ do
         local original_melee_refs = {}
         local knife_scale = 1.0
 
+        -- v23.23: freshness clocks for the decisive gate (vm_melee_strict).
+        -- EquippedSlot / EquippedTool are SERVER-authored: on every equip the
+        -- viewmodel builds first and those values still describe the PREVIOUS
+        -- item for a whole network round trip. during that window the v23.21
+        -- gate answered "not melee", the instant pass was skipped and the
+        -- default knife stayed visible until the fresh value arrived (the
+        -- reported slow switch). the gate now only trusts slot evidence that
+        -- was written at/after the current viewmodel item appeared; stale
+        -- evidence is ignored and the item shape decides instead.
+        local current_item, current_item_clock, slot_changed_clock = nil, 0, 0
+
+        -- v23.24: THE ROOT CAUSE of the surviving "knife bugs as the normal
+        -- knife" report. the skin pass looked the clone model up with ONE
+        -- exact FindFirstChild in ReplicatedStorage.ItemsListModels - but the
+        -- picked skin name and the model folder name do not always agree (the
+        -- game item is "Butterfly Zenith", the model folder is
+        -- "ButterflyKnife"; some entries carry their model as a child of the
+        -- ItemsList entry itself). when that lookup missed, the pass refused
+        -- to hide anything and the default knife stayed visible forever.
+        -- the resolver below finds the template through every place this game
+        -- keeps melee models and caches the result per skin name.
+        local knife_debug = false
+        local template_cache = {} -- [skin name] = Instance (resolved)
+        local template_miss = {}  -- [skin name] = { clock, tries }
+        local TEMPLATE_MISS_TTL = 10
+
+        local function normalize_skin_name(n)
+                return (n:lower():gsub("[%s_%-%.]", ""))
+        end
+
+        -- higher is better: 4 exact normalized, 3 containment, 2 long common prefix
+        local function skin_name_score(want, have)
+                if want == have then return 4 end
+                if have:find(want, 1, true) or want:find(have, 1, true) then return 3 end
+                local common = 0
+                local max = math.min(#want, #have)
+                for i = 1, max do
+                        if want:sub(i, i) == have:sub(i, i) then
+                                common = common + 1
+                        else
+                                break
+                        end
+                end
+                if common >= 6 then return 2 end
+                return 0
+        end
+
+        local function find_skin_template(skin_name)
+                local hit = template_cache[skin_name]
+                if hit then return hit end
+                local miss = template_miss[skin_name]
+                if miss and (os.clock() - miss.clock) < TEMPLATE_MISS_TTL then return nil end
+                if miss and miss.tries and miss.tries >= 5 then return nil end
+
+                local found, best_score = nil, 0
+
+                -- 1. ItemsListModels: exact, then normalized, then fuzzy
+                local models = ReplicatedStorage:FindFirstChild("ItemsListModels")
+                if models then
+                        found = models:FindFirstChild(skin_name)
+                        if not found then
+                                local want = normalize_skin_name(skin_name)
+                                for _, child in ipairs(models:GetChildren()) do
+                                        local score = skin_name_score(want, normalize_skin_name(child.Name))
+                                        if score > best_score then
+                                                found, best_score = child, score
+                                        end
+                                end
+                        end
+                end
+
+                -- 2. the ItemsList entry itself can carry the model as a child
+                if not found then
+                        local list = ReplicatedStorage:FindFirstChild("ItemsList")
+                        local entry = list and list:FindFirstChild(skin_name)
+                        if entry then
+                                for _, child in ipairs(entry:GetChildren()) do
+                                        if child:IsA("Model") or child:IsA("BasePart") then
+                                                found = child
+                                                break
+                                        end
+                                end
+                        end
+                end
+
+                -- 3. Skins folder
+                if not found then
+                        local skins = ReplicatedStorage:FindFirstChild("Skins")
+                        if skins then
+                                found = skins:FindFirstChild(skin_name)
+                                if not found then
+                                        local want = normalize_skin_name(skin_name)
+                                        for _, child in ipairs(skins:GetChildren()) do
+                                                if skin_name_score(want, normalize_skin_name(child.Name)) >= 3 then
+                                                        found = child
+                                                        break
+                                                end
+                                        end
+                                end
+                        end
+                end
+
+                -- 4. bounded recursive sweep (cached, max 5 tries, 10s apart)
+                if not found then
+                        local ok, rec = pcall(function()
+                                return ReplicatedStorage:FindFirstChild(skin_name, true)
+                        end)
+                        if ok and rec and (rec:IsA("Model") or rec:IsA("BasePart")) then
+                                found = rec
+                        end
+                end
+
+                if found and (found:IsA("Model") or found:IsA("BasePart")) then
+                        template_cache[skin_name] = found
+                        template_miss[skin_name] = nil
+                        return found
+                end
+
+                template_miss[skin_name] = { clock = os.clock(), tries = (miss and miss.tries or 0) + 1 }
+                return nil
+        end
+
+        -- one-time on-screen notice when a template cannot be found anywhere -
+        -- the default knife stays VISIBLE in that case (never hidden), so the
+        -- worst outcome is the vanilla look instead of an invisible knife
+        local missing_skin_notified = {}
+        local function notify_missing_template(skin_name)
+                if missing_skin_notified[skin_name] then return end
+                missing_skin_notified[skin_name] = true
+                pcall(function()
+                        Library.Notification("Knife skin: no model found for '" .. skin_name .. "' - default knife kept visible (report this skin name)", 6)
+                end)
+        end
+
         local known_skin_names = {
                 Karambit = true, ButterflyKnife = true, IceAxe = true, PlasmaNinjato = true,
                 Greatsword = true, Longsword = true, Cutlass = true, IceDagger = true,
@@ -18546,18 +18827,72 @@ do
         -- sources as is_holding_melee but it NEVER guesses: when the slot info
         -- is missing it reports unknown instead of false, and gun-shaped part
         -- names always win.
+        -- v23.24: gun veto with two name tiers. STRONG gun names (every
+        -- real gun has at least one) veto instantly. WEAK names (slide /
+        -- stock / sight / bolt) only veto when the item carries NO
+        -- melee-shaped part at all - a knife always has a blade / handle /
+        -- guard, so it can never be vetoed by a weak name anymore. the
+        -- over-generic "front" and "ak" names are GONE: they matched
+        -- butterfly-knife handle and arm part names and silently vetoed the
+        -- whole skin pass (the knife then stayed default forever).
+        local GUN_STRONG_NAMES = { "receiver", "barrel", "picatinny", "muzzle", "handguard", "makarov", "mosin", "shotgun", "m4", "mag" }
+        local GUN_WEAK_NAMES = { "slide", "stock", "sight", "bolt" }
+        local MELEE_SHAPE_NAMES = { "blade", "handle", "hilt", "guard", "sheath", "karambit", "butterfly", "machete", "sword", "dagger", "katana", "ninjato", "scythe", "kukri", "cutlass", "cleaver", "dv2", "knife", "melee" }
         local function item_has_gun_parts(item)
                 if not item then return false end
-                for _, desc in ipairs(item:GetDescendants()) do
-                        local name = desc.Name:lower()
-                        if name:find("receiver") or name:find("barrel") or name:find("mag") or name:find("slide") or name:find("stock") or name:find("sight") or name:find("muzzle") or name:find("handguard") or name:find("m4") or name:find("ak") or name:find("makarov") or name:find("mosin") or name:find("shotgun") or name:find("front") or name:find("picatinny") or name:find("bolt") then
-                                return true
+                local descendants = item:GetDescendants()
+                local has_strong_gun, has_weak_gun = false, false
+                for _, desc in ipairs(descendants) do
+                        if desc:IsA("BasePart") then
+                                local name = desc.Name:lower()
+                                for _, gname in ipairs(GUN_STRONG_NAMES) do
+                                        if name:find(gname, 1, true) then
+                                                has_strong_gun = true
+                                                break
+                                        end
+                                end
+                                if not has_strong_gun then
+                                        for _, gname in ipairs(GUN_WEAK_NAMES) do
+                                                if name:find(gname, 1, true) then
+                                                        has_weak_gun = true
+                                                        break
+                                                end
+                                        end
+                                end
                         end
+                end
+                if has_strong_gun then return true end
+                if has_weak_gun then
+                        for _, desc in ipairs(descendants) do
+                                if desc:IsA("BasePart") then
+                                        local name = desc.Name:lower()
+                                        for _, mname in ipairs(MELEE_SHAPE_NAMES) do
+                                                if name:find(mname, 1, true) then
+                                                        return false
+                                                end
+                                        end
+                                end
+                        end
+                        return true
                 end
                 return false
         end
 
         local function vm_melee_strict(item)
+                -- v23.23: the item shape is checked FIRST - it never waits for
+                -- replication and gun part names can never be the melee. the
+                -- old order let a slot value outrank a gun-shaped item.
+                if item_has_gun_parts(item) then return false end
+
+                -- v23.23: slot evidence is server-authored and lags the
+                -- viewmodel by a network round trip. negative evidence
+                -- ("primary" / "back" / ranged ...) is only trusted when it was
+                -- written at/after this item appeared - otherwise it describes
+                -- the PREVIOUS equip and must not veto (and delay) the skin
+                -- pass. positive melee evidence stays trusted either way: a
+                -- stale "melee" while a knife item is on screen is still true.
+                local slot_is_fresh = slot_changed_clock >= current_item_clock
+
                 local pfolder = ReplicatedStorage:FindFirstChild("Players") and ReplicatedStorage.Players:FindFirstChild(LocalPlayer.Name)
                 local status = pfolder and pfolder:FindFirstChild("Status")
                 local gv = status and status:FindFirstChild("GameplayVariables")
@@ -18567,7 +18902,7 @@ do
                 if eq_slot and eq_slot.Value then
                         local sname = tostring(eq_slot.Value):lower()
                         if sname:find("melee") then return true end
-                        if sname:find("back") or sname:find("hip") or sname:find("hotbar") or sname:find("primary") or sname:find("secondary") or sname:find("equipment") then return false end
+                        if slot_is_fresh and (sname:find("back") or sname:find("hip") or sname:find("hotbar") or sname:find("primary") or sname:find("secondary") or sname:find("equipment")) then return false end
                 end
 
                 -- 2. EquippedTool, when it is set (with the native swap working it
@@ -18583,11 +18918,8 @@ do
                         local itype = tostring(props and props:GetAttribute("ItemType") or ""):lower()
                         local islot = tostring(props and props:GetAttribute("Slot") or ""):lower()
                         if itype:find("melee") or islot:find("melee") then return true end
-                        if itype:find("ranged") or islot:find("back") or islot:find("hip") or islot:find("primary") or islot:find("secondary") or islot:find("hotbar") or itype:find("throw") or itype:find("med") or itype:find("consume") or itype:find("food") then return false end
+                        if slot_is_fresh and (itype:find("ranged") or islot:find("back") or islot:find("hip") or islot:find("primary") or islot:find("secondary") or islot:find("hotbar") or itype:find("throw") or itype:find("med") or itype:find("consume") or itype:find("food")) then return false end
                 end
-
-                -- 3. the item itself: gun-shaped part names are never touched
-                if item_has_gun_parts(item) then return false end
 
                 return nil
         end
@@ -18622,21 +18954,52 @@ do
         -- cloned skin model is welded into the viewmodel Item, keep every skin
         -- part visible + scaled. called by the event watchers (instant) and by
         -- the fallback poller.
+        -- the shared per-item pass: hide the default knife parts, ensure the
+        -- cloned skin model is welded into the viewmodel Item, keep every skin
+        -- part visible + scaled. called by the event watchers (instant) and by
+        -- the fallback poller.
+        -- v23.24: template comes from the multi-source resolver, the weld root
+        -- falls back through ItemRoot -> PrimaryPart -> first BasePart, nested
+        -- game-native melee models are hidden (and saved) too, and NOTHING is
+        -- hidden until a template actually exists - so a missing model can
+        -- never leave an invisible knife, only the vanilla default knife.
         local function apply_skin_to_item(item, skin_name)
-                local item_root = item and item:FindFirstChild("ItemRoot")
-                if not (item and item_root and item_root:IsA("BasePart")) then return end
-                -- v23.21: if the skin model is not available (no container yet
-                -- AND no template in ItemsListModels) do NOT hide anything -
-                -- restore whatever we hid before and leave the viewmodel alone.
-                -- previously the default parts were hidden first and the template
-                -- lookup ran after, so a missing template left an invisible knife.
-                if not item:FindFirstChild(skin_name) then
-                        local models = ReplicatedStorage:FindFirstChild("ItemsListModels")
-                        local template = models and models:FindFirstChild(skin_name)
-                        if not template then
-                                restore_default_parts(item)
-                                return
+                if not item then return end
+
+                -- v23.24: resolve the weld root first - without it there is
+                -- nothing to weld to and nothing to hide
+                local item_root = item:FindFirstChild("ItemRoot")
+                if not (item_root and item_root:IsA("BasePart")) then
+                        item_root = item.PrimaryPart or nil
+                end
+                if not (item_root and item_root:IsA("BasePart")) then
+                        for _, child in ipairs(item:GetChildren()) do
+                                if child:IsA("BasePart") then
+                                        item_root = child
+                                        break
+                                end
                         end
+                end
+                if not (item_root and item_root:IsA("BasePart")) then
+                        if knife_debug then
+                                pcall(function()
+                                        print("[moneyblox knife] no weld root in '" .. item.Name .. "' (children: " .. tostring(#item:GetChildren()) .. ")")
+                                end)
+                        end
+                        return
+                end
+
+                -- v23.24: multi-source template resolve (ItemsListModels exact
+                -- / normalized / fuzzy, ItemsList entry child, Skins folder,
+                -- bounded recursive sweep - all cached). the old single-folder
+                -- exact-name lookup silently gave up when the picked name and
+                -- the model name disagreed (Butterfly Zenith vs ButterflyKnife)
+                -- and the default knife stayed visible forever.
+                local template = find_skin_template(skin_name)
+                if not template then
+                        restore_default_parts(item)
+                        notify_missing_template(skin_name)
+                        return
                 end
 
                 -- v23.20: remove any stale skin container from a previous pick
@@ -18647,56 +19010,104 @@ do
                         end
                 end
 
-                -- hide legacy default knife parts (parts not inside cloned skin
-                -- container). v23.21: remember the original transparency first so
-                -- the pass can be undone cleanly (restore_default_parts) instead
-                -- of leaving parts invisible forever.
+                -- hide the default knife: direct BasePart children (as before)
+                -- PLUS BaseParts inside nested game-native melee models - after
+                -- the native swap the game can build its own model (e.g.
+                -- "Butterfly Zenith") inside the Item, which must not render
+                -- next to our clone. every hide saves the original transparency
+                -- first so the pass can always be undone cleanly.
                 local saved = saved_default_parts[item]
                 if not saved then
                         saved = {}
                         saved_default_parts[item] = saved
                 end
-                for _, child in ipairs(item:GetChildren()) do
-                        if child:IsA("BasePart") and child.Name ~= skin_name then
-                                if child.Transparency < 1 then
-                                        local already_saved = false
-                                        for _, entry in ipairs(saved) do
-                                                if entry[1] == child then
-                                                        already_saved = true
-                                                        break
-                                                end
-                                        end
-                                        if not already_saved then
-                                                saved[#saved + 1] = { child, child.Transparency }
+                local function hide_part(part)
+                        if part.Transparency < 1 then
+                                local already_saved = false
+                                for _, entry in ipairs(saved) do
+                                        if entry[1] == part then
+                                                already_saved = true
+                                                break
                                         end
                                 end
-                                child.Transparency = 1
+                                if not already_saved then
+                                        saved[#saved + 1] = { part, part.Transparency }
+                                end
+                        end
+                        part.Transparency = 1
+                end
+                for _, child in ipairs(item:GetChildren()) do
+                        if child:IsA("BasePart") and child.Name ~= skin_name then
+                                hide_part(child)
+                        elseif child:IsA("Model") and child.Name ~= skin_name then
+                                local mname = child.Name:lower()
+                                local looks_melee = false
+                                for _, mword in ipairs(MELEE_SHAPE_NAMES) do
+                                        if mname:find(mword, 1, true) then
+                                                looks_melee = true
+                                                break
+                                        end
+                                end
+                                if looks_melee and not child:FindFirstChild("SkinToVMWeld", true) then
+                                        for _, desc in ipairs(child:GetDescendants()) do
+                                                if desc:IsA("BasePart") then
+                                                        hide_part(desc)
+                                                end
+                                        end
+                                end
                         end
                 end
 
                 -- ensure cloned skin model container exists inside item
                 local skin_container = item:FindFirstChild(skin_name)
                 if not skin_container then
-                        local models = ReplicatedStorage:FindFirstChild("ItemsListModels")
-                        local template = models and models:FindFirstChild(skin_name)
-                        if template then
-                                local clone = template:Clone()
-                                clone.Name = skin_name
-
-                                local clone_root = clone:FindFirstChild("ItemRoot")
-                                if clone_root and clone_root:IsA("BasePart") then
-                                        pcall(function() clone:PivotTo(item_root.CFrame) end)
-
-                                        local vm_weld = Instance.new("WeldConstraint")
-                                        vm_weld.Name = "SkinToVMWeld"
-                                        vm_weld.Part0 = clone_root
-                                        vm_weld.Part1 = item_root
-                                        vm_weld.Parent = clone_root
-                                end
-
-                                clone.Parent = item
-                                skin_container = clone
+                        local clone
+                        if template:IsA("Model") then
+                                clone = template:Clone()
+                        else
+                                -- BasePart template: wrap it in a Model so the
+                                -- container naming / cleanup logic stays identical
+                                clone = Instance.new("Model")
+                                local wrapped = template:Clone()
+                                wrapped.Name = "SkinBlade"
+                                wrapped.Parent = clone
                         end
+                        clone.Name = skin_name
+
+                        -- v23.24: keep the clone inert - the native swap already
+                        -- makes the game run its own item scripts natively, the
+                        -- cloned copy must never double-run them
+                        for _, desc in ipairs(clone:GetDescendants()) do
+                                if desc:IsA("BaseScript") or desc:IsA("ModuleScript") then
+                                        desc:Destroy()
+                                end
+                        end
+
+                        local clone_root = clone:FindFirstChild("ItemRoot")
+                        if not (clone_root and clone_root:IsA("BasePart")) then
+                                clone_root = clone.PrimaryPart
+                        end
+                        if not (clone_root and clone_root:IsA("BasePart")) then
+                                for _, desc in ipairs(clone:GetChildren()) do
+                                        if desc:IsA("BasePart") then
+                                                clone_root = desc
+                                                break
+                                        end
+                                end
+                        end
+
+                        if clone_root and clone_root:IsA("BasePart") then
+                                pcall(function() clone:PivotTo(item_root.CFrame) end)
+
+                                local vm_weld = Instance.new("WeldConstraint")
+                                vm_weld.Name = "SkinToVMWeld"
+                                vm_weld.Part0 = clone_root
+                                vm_weld.Part1 = item_root
+                                vm_weld.Parent = clone_root
+                        end
+
+                        clone.Parent = item
+                        skin_container = clone
                 end
 
                 -- make sure all visual parts in cloned skin container are visible & scaled
@@ -18719,6 +19130,18 @@ do
                                         desc.Transparency = 1
                                 end
                         end
+
+                        if knife_debug then
+                                pcall(function()
+                                        local visible_parts = 0
+                                        for _, desc in ipairs(skin_container:GetDescendants()) do
+                                                if desc:IsA("BasePart") and desc.Name ~= "ItemRoot" and desc.Transparency < 1 then
+                                                        visible_parts = visible_parts + 1
+                                                end
+                                        end
+                                        print("[moneyblox knife] applied '" .. skin_name .. "' (template '" .. template.Name .. "') visible parts: " .. tostring(visible_parts))
+                                end)
+                        end
                 end
         end
 
@@ -18729,12 +19152,12 @@ do
         -- and the moment any default part is added to it - the pass runs in
         -- the same frame, before the next render step, so the default knife
         -- never becomes visible at all.
-        local vm_connection, vm_item_connection, camera_connection, camera_changed_connection
+        local vm_connection, vm_item_connection, camera_connection, camera_changed_connection, item_repop_connection
         local function disconnect_skin_watchers()
-                for _, conn in ipairs({ vm_connection, vm_item_connection, camera_connection, camera_changed_connection }) do
+                for _, conn in ipairs({ vm_connection, vm_item_connection, camera_connection, camera_changed_connection, item_repop_connection }) do
                         if conn then pcall(function() conn:Disconnect() end) end
                 end
-                vm_connection, vm_item_connection, camera_connection, camera_changed_connection = nil, nil, nil, nil
+                vm_connection, vm_item_connection, camera_connection, camera_changed_connection, item_repop_connection = nil, nil, nil, nil, nil
         end
 
         -- is this part one of ours (inside the cloned skin container)? walk up
@@ -18754,12 +19177,32 @@ do
                 end
                 if not item then return end
 
+                -- v23.23: mark this item as "just appeared" so vm_melee_strict
+                -- knows any slot evidence written earlier is stale
+                current_item = item
+                current_item_clock = os.clock()
+
                 -- the item can already hold the default parts when it appears:
                 -- run the pass right away. v23.21: decisive gate - does NOT
                 -- wait for slot info that can arrive after the viewmodel
-                -- builds (that wait was the flash)
+                -- builds (that wait was the flash). v23.23: the gate can no
+                -- longer be talked out of it by STALE slot values either
+                -- (that residual wait was the slow switch).
+                -- v23.24: the pass is retried on the next two heartbeats as
+                -- well - the game can stream the ItemRoot / default parts in
+                -- over several frames and the very first pass can run before
+                -- they exist (then nothing was hidden and nothing was welded).
                 if selected_skin ~= "None" and vm_melee_pass_gate(item) then
                         pcall(apply_skin_to_item, item, selected_skin)
+                end
+                if selected_skin ~= "None" then
+                        for retry = 1, 2 do
+                                task.delay(retry / 30, function()
+                                        if item.Parent and selected_skin ~= "None" and vm_melee_pass_gate(item) then
+                                                pcall(apply_skin_to_item, item, selected_skin)
+                                        end
+                                end)
+                        end
                 end
 
                 vm_item_connection = item.DescendantAdded:Connect(function(desc)
@@ -18775,12 +19218,62 @@ do
                         if not vm_melee_pass_gate(item) then return end
 
                         -- default knife part added: hide it the same frame, before
-                        -- it can ever render, and make sure the skin is welded in
+                        -- it can ever render, and make sure the skin is welded in.
+                        -- v23.24: the original transparency is SAVED first - parts
+                        -- hidden here used to bypass saved_default_parts, so a
+                        -- later restore (missing template, skin -> None, unload)
+                        -- left them invisible forever (the "knife disappeared"
+                        -- shape of the bug seen in the user's clip).
+                        local saved = saved_default_parts[item]
+                        if not saved then
+                                saved = {}
+                                saved_default_parts[item] = saved
+                        end
+                        if desc.Transparency < 1 then
+                                local already_saved = false
+                                for _, entry in ipairs(saved) do
+                                        if entry[1] == desc then
+                                                already_saved = true
+                                                break
+                                        end
+                                end
+                                if not already_saved then
+                                        saved[#saved + 1] = { desc, desc.Transparency }
+                                end
+                        end
                         desc.Transparency = 1
                         if desc.Name == "ItemRoot" or not item:FindFirstChild(selected_skin) then
                                 pcall(apply_skin_to_item, item, selected_skin)
                         end
                 end)
+
+                -- v23.23: the game can REPOPULATE the same Item instance on a
+                -- re-equip instead of building a new one - refresh the birth
+                -- clock when a new default part arrives so slot evidence from
+                -- the previous equip keeps counting as stale
+                if item_repop_connection then
+                        pcall(function() item_repop_connection:Disconnect() end)
+                        item_repop_connection = nil
+                end
+                item_repop_connection = item.ChildAdded:Connect(function(child)
+                        if child:IsA("BasePart") and child.Name ~= selected_skin then
+                                current_item_clock = os.clock()
+                        end
+                end)
+
+                -- v23.24: one-line debug trace per item instance (toggle:
+                -- Visuals > Misc > Local > "Knife skin debug") - shows the
+                -- exact viewmodel structure and gate result in the F9 console
+                -- so a remaining case can be reported with one screenshot
+                if knife_debug then
+                        pcall(function()
+                                local names = {}
+                                for _, child in ipairs(item:GetChildren()) do
+                                        names[#names + 1] = child.Name .. "(" .. child.ClassName .. ")"
+                                end
+                                print("[moneyblox knife] item '" .. item.Name .. "' children: " .. table.concat(names, ", ") .. " | gate=" .. tostring(vm_melee_pass_gate(item)) .. " | skin=" .. tostring(selected_skin))
+                        end)
+                end
         end
 
         local function watch_viewmodel(viewmodel)
@@ -18822,8 +19315,46 @@ do
                 task.defer(watch_camera)
         end)
 
+        -- v23.23: forward declarations - the slot watcher fires the pass and
+        -- the pass re-binds the watcher, so they reference each other
+        local run_skin_pass, watch_slot_values
+
+        -- v23.23: the moment the server slot values (EquippedSlot / EquippedTool)
+        -- change, run the pass immediately instead of waiting up to 0.1s for the
+        -- poller. half two of the slow-switch fix: the gate no longer BLOCKS on
+        -- stale values (half one), and the frame the fresh value lands the skin
+        -- is applied (or the gun viewmodel is restored) instantly.
+        local slot_watcher_connections = {}
+        watch_slot_values = function()
+                for _, conn in ipairs(slot_watcher_connections) do
+                        pcall(function() conn:Disconnect() end)
+                end
+                slot_watcher_connections = {}
+                local pfolder = ReplicatedStorage:FindFirstChild("Players") and ReplicatedStorage.Players:FindFirstChild(LocalPlayer.Name)
+                local gv = pfolder and pfolder:FindFirstChild("Status") and pfolder.Status:FindFirstChild("GameplayVariables")
+                if not gv then return end
+                for _, value_name in ipairs({ "EquippedSlot", "EquippedTool" }) do
+                        local obj = gv:FindFirstChild(value_name)
+                        if obj then
+                                slot_watcher_connections[#slot_watcher_connections + 1] = obj:GetPropertyChangedSignal("Value"):Connect(function()
+                                        slot_changed_clock = os.clock()
+                                        task.defer(function()
+                                                pcall(run_skin_pass)
+                                        end)
+                                end)
+                        end
+                end
+        end
+        watch_slot_values()
+
         -- shared pass used by the fallback poller (respawn re-apply + cleanup)
-        local function run_skin_pass()
+        run_skin_pass = function()
+                -- v23.23: keep trying to bind the slot watchers until the
+                -- player's replicated status folder exists (spawn-time)
+                if #slot_watcher_connections == 0 then
+                        pcall(watch_slot_values)
+                end
+
                 -- respawn re-apply: a new life gets a fresh inventory, so
                 -- the native swap runs again for the new melee refs
                 if selected_skin ~= "None" and LocalPlayer.Character ~= applied_character then
@@ -18831,7 +19362,24 @@ do
                         pcall(apply_native_melee_skin, selected_skin)
                 end
 
-                if selected_skin == "None" and not cleanup_pending then return end
+                -- v23.24: switching the skin back to "None" used to clean the
+                -- clone up only when a GUN got equipped (the gate-false branch
+                -- below) - while a knife was held the skin stayed visible with
+                -- the refs already restored. the cleanup now runs the moment
+                -- the flag is set, same frame, knife or gun held.
+                if selected_skin == "None" and cleanup_pending then
+                        cleanup_pending = false
+                        if item then
+                                destroy_skin_containers(item)
+                                restore_default_parts(item)
+                                if item_root and item_root:IsA("BasePart") then
+                                        item_root.Transparency = 1
+                                end
+                        end
+                        return
+                end
+
+                if selected_skin == "None" then return end
 
                 local camera = workspace.CurrentCamera
                 local viewmodel = camera and (camera:FindFirstChild("ViewModel") or camera:FindFirstChildOfClass("Model"))
@@ -18946,30 +19494,48 @@ do
                 -- picked, so the equipped knife never renders black/untextured
                 -- (the clone shares the template's asset refs)
                 if next_skin ~= "None" then
-                        local skin_models = ReplicatedStorage:FindFirstChild("ItemsListModels")
-                        local skin_template = skin_models and skin_models:FindFirstChild(next_skin)
-                        if skin_template then
-                                task.spawn(function()
+                        -- v23.24: resolve + preload through the SAME multi-source
+                        -- resolver the pass uses - this also warms the resolver
+                        -- cache for the pick, so the first equip of this skin
+                        -- can never miss the template lookup
+                        task.spawn(function()
+                                local resolved = find_skin_template(next_skin)
+                                if resolved then
                                         pcall(function()
-                                                game:GetService("ContentProvider"):PreloadAsync({skin_template})
+                                                game:GetService("ContentProvider"):PreloadAsync({resolved})
                                         end)
-                                end)
-                        end
+                                else
+                                        notify_missing_template(next_skin)
+                                end
+                        end)
                 end
                 if selected_skin == "None" then
                         -- refs go back instantly; the cloned viewmodel containers
                         -- are cleaned by the next pass (cleanup_pending)
                         cleanup_pending = true
                         pcall(apply_native_melee_skin, "None")
+                        -- v23.23: run the cleanup pass the SAME frame instead of
+                        -- waiting up to 0.1s for the poller
+                        pcall(run_skin_pass)
                 else
                         cleanup_pending = false
                         applied_character = nil
                         last_applied = next_skin
                         pcall(apply_native_melee_skin, selected_skin)
+                        -- v23.23: run the skin pass the SAME frame - switching
+                        -- skins while the knife is already out swaps instantly
+                        -- instead of waiting for the poller tick
+                        pcall(run_skin_pass)
                 end
         end})
         lclsec:Slider({Name = "Knife scale", Min = 5, Max = 30, Float = 0.1, Value = 10, Flag = "knife_scale", Callback = function(num)
                 knife_scale = num / 10
+        end})
+        -- v23.24: prints one console line per viewmodel item (structure, gate
+        -- result, template found) and one per apply. off by default, zero cost
+        -- when off - turn on only when reporting a knife bug (F9 console).
+        lclsec:Toggle({Name = "Knife skin debug", Value = false, Flag = "knife_debug", Callback = function(bool)
+                knife_debug = bool
         end})
 end
 

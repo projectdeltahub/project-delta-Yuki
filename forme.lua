@@ -1,3 +1,70 @@
+-- moneyblox | v23.31 (round 7, this build, per request):
+--   * "Inventory Circle" is now the VISUAL toggle only and the checker's
+--     fixed screen-center target zone NEVER turns off with it. previously
+--     toggling the circle off also removed the zone, so the checker fell
+--     back to the old whole-screen scan (silent-aim target first, else
+--     nearest player anywhere) and the viewer jumped around with the
+--     mouse again. now: the "Circle Size" (1-360 px) zone around the
+--     middle of the screen bounds EVERY target pick all the time - the
+--     current silent-aim target only counts when its screen position is
+--     inside the zone and the nearest-player / corpse scan only picks
+--     inside it - while the "Inventory Circle" toggle only shows/hides
+--     the circle drawing itself. toggle the circle off and the drawing
+--     disappears but the working stays exactly the same. the "Circle
+--     Size" slider is therefore ALWAYS visible now (the zone reads it
+--     even with the drawing hidden); only the "Circle Color" picker
+--     still hides with the toggle. no flag changed name or meaning:
+--     inventoryviewer_circle keeps saving like before, configs saved by
+--     older builds load unchanged.
+--   * nothing else was touched: auto refill mag / aimbot / silent aim /
+--     ESP / loot / movement / vehicle NPCs keep their exact previous
+--     behaviour and timing. the GetConfig "_build" tag is bumped to
+--     "moneyblox v23.31".
+-- moneyblox | v23.30 (round 6, this build, per request):
+--   * "Inventory Checker" gets its own FOV-style circle: a new "Inventory
+--     Circle" toggle in Visuals > INVENTORY (with a "Circle Size" 1-360
+--     slider + a "Circle Color" picker, both hidden until the toggle is
+--     on). the circle is drawn FIXED at the exact middle of the screen -
+--     it never reads the mouse, so it always sits still (the aimbot
+--     "Aimbot fov" circle keeps its own mouse-following behaviour) - and
+--     it renders only while the Inventory Checker itself is on. while the
+--     circle is on it is ALSO the checker's target zone: the current
+--     silent-aim target only shows when its screen position is inside the
+--     circle and the nearest-player / corpse scan is restricted to the
+--     circle, so the viewer no longer jumps around with the mouse. toggle
+--     the circle off and the checker behaves exactly like before
+--     (silent-aim target first, else nearest player anywhere on screen).
+--     the 3 new flags (inventoryviewer_circle / inventoryviewer_circle_size /
+--     inventoryviewer_circle_color) save and reload normally; configs saved
+--     by older builds just ignore them (LoadConfig skips unknown flags).
+--   * "Auto refill mag" is REBUILT 1:1 on the original pin.reta V2 method
+--     (the uploaded pin.retaV2.luau is the reference for every line). the
+--     old loop only topped up ONE magazine of the CURRENTLY EQUIPPED
+--     weapon - and only while that weapon had a live fps_object, with a
+--     hardcoded 30-round max fallback that made full-size drums look full
+--     - which is why the toggle did nothing for most guns. the original
+--     scans the WHOLE replicated inventory instead: every 0.5s it walks
+--     every container of ReplicatedStorage.Players/<local>/Inventory,
+--     finds every magazine (LoadedAmmo attribute / SlotType / ItemType /
+--     Mag / Drum / AmmoBox names), and moves the first compatible ammo
+--     stack into every mag below its real max (item attribute -> template
+--     attribute through ItemsList -> Capacity fallback) through the
+--     InventoryMove remote - the original's exact compatible-ammo
+--     resolution (explicit mag->ammo map, the mag's CompatibleAmmo child,
+--     AmmoType caliber match, cleaned-name match, medical/consumable
+--     items filtered out) and the exact remote call shape (ammoSlot,
+--     magSlot, ammoParent, magParent, nil). no equipped weapon required.
+--     the scan now also runs through cheat.utility.new_heartbeat so
+--     Unload stops it (the old task.spawn while-loop kept running after
+--     unload).
+--   * config safe: no existing flag changed or removed, no element moved
+--     between sections; the internal show/hide ids after the new
+--     INVENTORY controls shift down (configs key by flag name) and
+--     "force_render_dist" stays the LAST element created, so the v22.8
+--     autoload settle check is untouched. the GetConfig "_build" tag is
+--     bumped to "moneyblox v23.30" (it had been left at v23.28). nothing
+--     else was touched: aimbot / silent aim / ESP / loot / movement /
+--     vehicle NPCs keep their exact previous behaviour and timing.
 -- moneyblox | v23.29 (pin.reta V2 port round: Skins + Antiaim + Underground
 --   out, DESYNC / TP kill / gun mods in, per request):
 --   * ROUND 2 (same build, per request): the pin.reta V2 "INVENTORY" tab
@@ -3206,7 +3273,7 @@ local Library, Utility = LPH_JIT(function()
                         end
                 end
                 Library.LastSaveSkipped = skipped
-                Config["_build"] = "moneyblox v23.28"
+                Config["_build"] = "moneyblox v23.31"
                 return HttpService:JSONEncode(Config)
         end
 
@@ -8429,22 +8496,177 @@ do
                                 end
                         end)
                 end
-                task.spawn(function()
-                        while task.wait(0.5) do
-                                if cheat.auto_refill_mag and project_delta.fps_object then
-                                        pcall(function()
-                                                local fps_object = project_delta.fps_object
-                                                local mag = get_compatible_mag(fps_object)
-                                                if not mag then return end
-                                                local loaded = mag:GetAttribute("LoadedAmmo") or 0
-                                                local maxloaded = mag:GetAttribute("MaxLoadedAmmo") or 30
-                                                if loaded >= maxloaded then return end
-                                                local ammo = get_compatible_ammo(fps_object, nil)
-                                                if not ammo then return end
-                                                inventorymove_remote:FireServer(ammo:GetAttribute("Slot"), mag:GetAttribute("Slot"), ammo.Parent, mag.Parent, nil)
-                                        end)
-                                end
+                -- v23.30: "Auto refill mag" rebuilt 1:1 on the original pin.reta
+                -- V2 method (the uploaded pin.retaV2.luau is the reference). the
+                -- old loop only topped up ONE magazine of the CURRENTLY EQUIPPED
+                -- weapon - and only while that weapon had a live fps_object, with
+                -- a hardcoded 30-round max fallback that made full-size drums look
+                -- full - which is why the toggle did nothing for most guns. the
+                -- original scans the WHOLE replicated inventory instead: every
+                -- 0.5s it walks every container of
+                -- ReplicatedStorage.Players/<local>/Inventory, finds every
+                -- magazine (LoadedAmmo attribute / SlotType / ItemType / Mag /
+                -- Drum / AmmoBox names), and moves the first compatible ammo
+                -- stack into every mag below its real max through the
+                -- InventoryMove remote (the original's exact remote call shape:
+                -- ammoSlot, magSlot, ammoParent, magParent, nil). no equipped
+                -- weapon required. the scan runs through
+                -- cheat.utility.new_heartbeat so Unload stops it (the old
+                -- task.spawn while-loop kept running after unload).
+                local refill_itemslist = project_delta.itemslist
+                local refill_replicated = game:GetService("ReplicatedStorage")
+                local function refill_get_item_template(item_name)
+                        if refill_itemslist and refill_itemslist:FindFirstChild(item_name) then
+                                return refill_itemslist[item_name]:FindFirstChild("ItemProperties")
                         end
+                        local found = refill_replicated:FindFirstChild(item_name, true)
+                        if found then
+                                return found:FindFirstChild("ItemProperties") or (found.Parent and found.Parent:FindFirstChild("ItemProperties"))
+                        end
+                        return nil
+                end
+
+                -- the original's explicit mag -> compatible ammo map (verbatim)
+                local refill_mag_ammo_map = {
+                        -- 5.56x45mm
+                        Mag556 = {["556x45AP"]=true, ["556x45Tracer"]=true},
+                        ["20Rnd556"] = {["556x45AP"]=true, ["556x45Tracer"]=true},
+                        PMAG10rnd = {["556x45AP"]=true, ["556x45Tracer"]=true},
+                        Mag556Rnd100 = {["556x45AP"]=true, ["556x45Tracer"]=true},
+
+                        -- 7.62x39mm
+                        ["762x39MAG"] = {["762x39AP"]=true, ["762x39Tracer"]=true},
+                        ["762x39ImprMAG"] = {["762x39AP"]=true, ["762x39Tracer"]=true},
+                        ["762x39Rnd75Mag"] = {["762x39AP"]=true, ["762x39Tracer"]=true},
+
+                        -- 7.62x51mm (FAL & R700)
+                        ["20rndFAL"] = {["762x51AP"]=true, ["762x51Tracer"]=true},
+                        ["30rndFAL"] = {["762x51AP"]=true, ["762x51Tracer"]=true},
+                        MagR700 = {["762x51AP"]=true, ["762x51Tracer"]=true},
+
+                        -- 7.62x54mm (SVD & PKM)
+                        ["762x54Rnd10Mag"] = {["762x54AP"]=true, ["762x54Tracer"]=true},
+                        ["762x54Rnd20Mag"] = {["762x54AP"]=true, ["762x54Tracer"]=true},
+                        AmmoBoxPKM100rnd = {["762x54AP"]=true, ["762x54Tracer"]=true},
+
+                        -- 7.62x25mm (TT33 & VZ61 / PPSH)
+                        ["762x25MAG"] = {["762x25AP"]=true, ["762x25Tracer"]=true},
+                        ["762x25TTMAG"] = {["762x25AP"]=true, ["762x25Tracer"]=true},
+                        ["762x25Rnd71Mag"] = {["762x25AP"]=true, ["762x25Tracer"]=true},
+
+                        -- 9x18mm (Makarov & VZ61)
+                        ["9x18MakarovMAG"] = {["9x18AP"]=true, ["9x18Tracer"]=true, ["9x18Z"]=true},
+                        ["9x18MakarovDrumMag"] = {["9x18AP"]=true, ["9x18Tracer"]=true, ["9x18Z"]=true},
+                        ["9x18vzMag"] = {["9x18AP"]=true, ["9x18Tracer"]=true, ["9x18Z"]=true},
+                        ["9x18vzDrumMag"] = {["9x18AP"]=true, ["9x18Tracer"]=true, ["9x18Z"]=true},
+
+                        -- 9x19mm (MP443 & MP5)
+                        ["9x19MP443MAG"] = {["9x19AP"]=true, ["9x19Tracer"]=true},
+                        ["9x19MP5MAG"] = {["9x19AP"]=true, ["9x19Tracer"]=true},
+                        ["9x19MP5DrumMAG"] = {["9x19AP"]=true, ["9x19Tracer"]=true},
+
+                        -- 9x39mm (AsVal / VSS)
+                        ["9x39Mag"] = {["9x39AP"]=true, ["9x39Z"]=true},
+                        ["9x39Rnd30Mag"] = {["9x39AP"]=true, ["9x39Z"]=true},
+
+                        -- 12 Gauge (Saiga)
+                        SaigaMag5rnd = {["12gaAP"]=true, ["12gaBuckshot"]=true, ["12gaFlechette"]=true, ["12gaSlug"]=true},
+                        SaigaMag20rnd = {["12gaAP"]=true, ["12gaBuckshot"]=true, ["12gaFlechette"]=true, ["12gaSlug"]=true},
+
+                        -- .338 Lapua (TFZ98S)
+                        MagTFZ98 = {["338AP"]=true, ["338T"]=true},
+
+                        -- .45 ACP (MK23)
+                        MK23ExtMag = {["45AP"]=true, ["45Tracer"]=true},
+                }
+
+                local refill_acc = 0
+                cheat.utility.new_heartbeat(function(delta)
+                        refill_acc += delta
+                        if refill_acc < 0.5 then return end
+                        refill_acc = 0
+                        if not cheat.auto_refill_mag then return end
+                        pcall(function()
+                                local local_game_data = project_delta.local_game_data
+                                if not (local_game_data and local_game_data.Inventory and local_game_data.Inventory.Parent) then return end
+                                -- Scan all containers in inventory
+                                for _, container in ipairs(local_game_data.Inventory:GetChildren()) do
+                                        local inventory = _FindFirstChild(container, "Inventory")
+                                        if not inventory then continue end
+                                        for _, item in ipairs(inventory:GetChildren()) do
+                                                local loadedAmmo = item:GetAttribute("LoadedAmmo")
+                                                local propObj = item:FindFirstChild("ItemProperties")
+                                                local propVal = (propObj and propObj:IsA("ObjectValue")) and propObj.Value
+                                                local templateProp = refill_get_item_template(item.Name) or (propVal and refill_get_item_template(propVal.Name))
+
+                                                local slotType = item:GetAttribute("SlotType") or (templateProp and templateProp:GetAttribute("SlotType"))
+                                                local itemType = item:GetAttribute("ItemType") or (templateProp and templateProp:GetAttribute("ItemType"))
+
+                                                local isMag = (loadedAmmo ~= nil) or (slotType == "Magazine") or (itemType == "Magazine") or item.Name:find("Mag") or item.Name:find("Drum") or item.Name:find("AmmoBox")
+
+                                                if isMag then
+                                                        loadedAmmo = loadedAmmo or 0
+                                                        local maxAmmo = item:GetAttribute("MaxLoadedAmmo") or (templateProp and templateProp:GetAttribute("MaxLoadedAmmo")) or item:GetAttribute("MaxAmmo") or item:GetAttribute("Capacity") or 30
+
+                                                        if loadedAmmo < maxAmmo then
+                                                                -- Retrieve exact compatible ammo types for this magazine
+                                                                local compatibleAmmo = (templateProp and templateProp:FindFirstChild("CompatibleAmmo")) or (propVal and propVal:FindFirstChild("CompatibleAmmo"))
+                                                                local magCaliber = (templateProp and templateProp:GetAttribute("AmmoType")) or (propVal and propVal:GetAttribute("AmmoType")) or item:GetAttribute("AmmoType")
+                                                                local explicitMap = refill_mag_ammo_map[item.Name]
+                                                                local foundAmmo = nil
+
+                                                                for _, c2 in ipairs(local_game_data.Inventory:GetChildren()) do
+                                                                        local inv2 = _FindFirstChild(c2, "Inventory")
+                                                                        if not inv2 then continue end
+                                                                        for _, ammoItem in ipairs(inv2:GetChildren()) do
+                                                                                local ammoAmount = ammoItem:GetAttribute("Amount")
+                                                                                if ammoAmount and ammoAmount > 0 then
+                                                                                        local ammoTemplate = refill_get_item_template(ammoItem.Name)
+                                                                                        local ammoSlotType = ammoItem:GetAttribute("SlotType") or (ammoTemplate and ammoTemplate:GetAttribute("SlotType"))
+                                                                                        local ammoItemType = ammoItem:GetAttribute("ItemType") or (ammoTemplate and ammoTemplate:GetAttribute("ItemType"))
+
+                                                                                        -- Filter out medical/consumable items explicitly
+                                                                                        if ammoSlotType ~= "Consumable" and ammoItemType ~= "Consumable" and not ammoItem.Name:find("AI%d") and not ammoItem.Name:find("AA%d") and not ammoItem.Name:find("Serum") and not ammoItem.Name:find("Bandage") then
+                                                                                                local isCompat = false
+                                                                                                if explicitMap and explicitMap[ammoItem.Name] then
+                                                                                                        isCompat = true
+                                                                                                elseif compatibleAmmo then
+                                                                                                        isCompat = (compatibleAmmo:GetAttribute(ammoItem.Name) ~= nil)
+                                                                                                end
+                                                                                                if not isCompat and magCaliber and magCaliber ~= "" then
+                                                                                                        isCompat = (ammoSlotType == magCaliber) or ammoItem.Name:find(magCaliber)
+                                                                                                end
+                                                                                                if not isCompat then
+                                                                                                        local cleanMag = item.Name:gsub("Mag.*", ""):gsub("Drum.*", ""):gsub("AmmoBox.*", ""):gsub("20Rnd", ""):gsub("30Rnd", ""):gsub("100Rnd", "")
+                                                                                                        if cleanMag ~= "" and cleanMag ~= item.Name then
+                                                                                                                isCompat = ammoItem.Name:find(cleanMag)
+                                                                                                        end
+                                                                                                end
+
+                                                                                                if isCompat then
+                                                                                                        foundAmmo = ammoItem
+                                                                                                        break
+                                                                                                end
+                                                                                        end
+                                                                                end
+                                                                        end
+                                                                        if foundAmmo then break end
+                                                                end
+
+                                                                if foundAmmo then
+                                                                        local ammoSlot = foundAmmo:GetAttribute("Slot")
+                                                                        local magSlot = item:GetAttribute("Slot")
+                                                                        local ammoParent = foundAmmo.Parent
+                                                                        local magParent = item.Parent
+                                                                        if ammoSlot and magSlot and ammoParent and magParent then
+                                                                                inventorymove_remote:FireServer(ammoSlot, magSlot, ammoParent, magParent, nil)
+                                                                        end
+                                                                end
+                                                        end
+                                                end
+                                        end
+                                end
+                        end)
                 end)
 
                 local local_gameplayvars, lpo = project_delta.local_game_data.Status.GameplayVariables, cheat.player_list[LocalPlayer]
@@ -18892,12 +19114,20 @@ do
                 spacing = 1,
                 delay = 0.1,
                 custom = false,
+                -- round 6/7: the checker's fixed FOV-style circle (see
+                -- the driver loop below) - drawn at the middle of the
+                -- screen, never follows the mouse, size 1-360 px.
+                -- round 7: "circle" only shows/hides the drawing; the
+                -- zone (circle_size) bounds every target pick either way
+                circle = false,
+                circle_size = 120,
         }
         local inv_colors = {
                 bg = Color3.fromRGB(15, 15, 15),
                 border = Color3.fromRGB(45, 45, 45),
                 accent = Color3.fromRGB(120, 110, 180),
                 glow = Color3.fromRGB(120, 110, 180),
+                circle = Color3.fromRGB(255, 255, 255),
         }
 
         -- the moneyblox menu has no theme-color service; the fixed fallbacks
@@ -18924,6 +19154,30 @@ do
         invmain:Toggle({Name = "Enable Dragging", Value = true, Flag = "inventoryviewer_drag", Callback = function(bool)
                 inv_sets.drag = bool
         end})
+        -- round 6 -> round 7: the checker's own FOV-style circle. the
+        -- drawing is a fixed circle at the MIDDLE of the screen - it never
+        -- follows the mouse (the aimbot "Aimbot fov" circle keeps its own
+        -- mouse-following behaviour). round 7: "Inventory Circle" is the
+        -- VISUAL toggle only - flipping it off hides the drawing but the
+        -- working stays: the fixed screen-center zone ("Circle Size",
+        -- 1-360 px) keeps bounding every target pick, so the viewer never
+        -- jumps around with the mouse either way. because the zone keeps
+        -- reading "Circle Size" with the drawing hidden, the slider is
+        -- ALWAYS visible now; only the color picker still hides with the
+        -- toggle (it would paint a circle that is not on screen).
+        local inv_circle_size_slider, inv_circle_picker = nil, nil
+        invmain:Toggle({Name = "Show fov Inventory", Value = false, Flag = "inventoryviewer_circle", Callback = function(bool)
+                inv_sets.circle = bool
+                local vis = bool and true or false
+                if inv_circle_picker then inv_circle_picker.State(vis) end
+        end})
+        inv_circle_size_slider = invmain:Slider({Name = "Circle Size", Min = 1, Max = 360, Float = 1, Value = 120, Flag = "inventoryviewer_circle_size", Suffix = "px", Callback = function(num)
+                inv_sets.circle_size = math.floor(num)
+        end})
+        inv_circle_picker = invmain:Colorpicker({Name = "Circle Color", Value = Color3.new(1, 1, 1), Usealpha = false, Flag = "inventoryviewer_circle_color", Callback = function(color)
+                inv_colors.circle = color.c
+        end})
+        inv_circle_picker.State(false)
         -- round 5: the "X Position" / "Y Position" sliders are BACK but
         -- hidden from the ui (per request) - the viewer starts at the
         -- user's screenshot position (1576/0); dragging still stores the
@@ -19227,19 +19481,80 @@ do
                 LastTargetInventory = __obj
         end
 
+        ------------------------------------------------------------------
+        -- round 6: the checker's fixed FOV-style circle (the same inline +
+        -- outline Drawing pair the aimbot circle uses). it is drawn at the
+        -- EXACT middle of the viewport every frame and NEVER reads the
+        -- mouse, so it always sits still on the screen; it renders only
+        -- while both the Inventory Checker and "Inventory Circle" are on.
+        -- round 7: "Inventory Circle" drives THIS drawing only - with the
+        -- toggle off the target zone below keeps working, just hidden.
+        -- registered through cheat.utility.new_drawing, so Unload removes
+        -- it like every other drawing.
+        ------------------------------------------------------------------
+        local InvCircleOutline = cheat.utility.new_drawing("Circle", {
+                Visible = false,
+                Thickness = 3,
+                Color = Color3.new(),
+                NumSides = 100,
+                ZIndex = 1
+        })
+        local InvCircleInline = cheat.utility.new_drawing("Circle", {
+                Visible = false,
+                Transparency = 1,
+                Thickness = 1,
+                NumSides = 100,
+                ZIndex = 2
+        })
+
         -- driver loop (the pin.reta renderstepped viewer branch): target
         -- priority 1 = the current silent-aim target, priority 2 = nearest
-        -- player on screen, then corpses when "Inventory Check Corpse" is on
+        -- player on screen, then corpses when "Inventory Check Corpse" is on.
+        -- round 7: the fixed screen-center zone is PERMANENT - the
+        -- silent-aim target only counts while it sits inside the zone
+        -- ("Circle Size", 1-360 px) and the player / corpse scan only
+        -- picks targets inside it, so the viewer never follows the mouse
+        -- across the whole screen. the "Inventory Circle" toggle only
+        -- shows/hides the drawing: toggling it off does NOT change the
+        -- targeting at all - the working stays exactly the same.
         local FrameTimer = tick()
         cheat.utility.new_renderstepped(function()
+                -- the fixed circle drawing: updated every frame (outside the
+                -- inv_sets.delay gate so it never lags behind the viewport)
+                if inv_sets.enabled and inv_sets.circle then
+                        local inv_center = _Vector2new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+                        if InvCircleInline.Position ~= inv_center then InvCircleInline.Position = inv_center end
+                        if InvCircleInline.Radius ~= inv_sets.circle_size then InvCircleInline.Radius = inv_sets.circle_size end
+                        if InvCircleInline.Color ~= inv_colors.circle then InvCircleInline.Color = inv_colors.circle end
+                        if not InvCircleInline.Visible then InvCircleInline.Visible = true end
+                        if InvCircleOutline.Position ~= inv_center then InvCircleOutline.Position = inv_center end
+                        if InvCircleOutline.Radius ~= inv_sets.circle_size then InvCircleOutline.Radius = inv_sets.circle_size end
+                        if not InvCircleOutline.Visible then InvCircleOutline.Visible = true end
+                else
+                        if InvCircleInline.Visible then InvCircleInline.Visible = false end
+                        if InvCircleOutline.Visible then InvCircleOutline.Visible = false end
+                end
+
                 if (tick() - FrameTimer) >= inv_sets.delay then
                         FrameTimer = tick()
                         if inv_sets.enabled then
+                                -- round 7: the fixed screen-center zone
+                                -- ("Circle Size", 1-360 px) bounds every
+                                -- target pick ALWAYS - even with the
+                                -- "Inventory Circle" drawing toggled off
+                                local circle_limit = inv_sets.circle_size
                                 local target = nil
                                 local dist = math.huge
 
                                 if target_character and target_part and target_part.Parent then
-                                        target = target_character
+                                        if not circle_limit then
+                                                target = target_character
+                                        else
+                                                local spos, sonview = _WorldToViewportPoint(Camera, target_part.Position)
+                                                if sonview and (_Vector2new(spos.X, spos.Y) - _Vector2new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)).Magnitude <= circle_limit then
+                                                        target = target_character
+                                                end
+                                        end
                                 end
 
                                 if not target then
@@ -19248,7 +19563,7 @@ do
                                                         local screenpos, onview = _WorldToViewportPoint(Camera, p.Character.Head.Position)
                                                         if onview then
                                                                 local mag = (_Vector2new(screenpos.X, screenpos.Y) - _Vector2new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)).Magnitude
-                                                                if mag < dist then
+                                                                if mag < dist and (not circle_limit or mag <= circle_limit) then
                                                                         dist = mag
                                                                         target = p.Character
                                                                 end
@@ -19263,7 +19578,7 @@ do
                                                                         local screenpos, onview = _WorldToViewportPoint(Camera, item.Head.Position)
                                                                         if onview then
                                                                                 local mag = (_Vector2new(screenpos.X, screenpos.Y) - _Vector2new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)).Magnitude
-                                                                                if mag < dist then
+                                                                                if mag < dist and (not circle_limit or mag <= circle_limit) then
                                                                                         dist = mag
                                                                                         target = item
                                                                                 end

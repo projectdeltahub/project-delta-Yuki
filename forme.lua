@@ -1,3 +1,74 @@
+-- moneyblox | v23.33 (round 9, this build, per request):
+--   * FIX "checker toasts sit ON TOP of the watermark instead of under it"
+--     (the screenshot case: "Not found 0/0 In Servers" drawn over the
+--     "Yuki premium" title row). root cause: the follow loop clamped the
+--     below-watermark position with math.min(wm_bottom + 6, screenH - 140)
+--     as a keep-on-screen safety - on a short game window (here: ~215px
+--     tall) screenH - 140 (~75) is ABOVE the watermark's bottom edge, the
+--     clamp won, and the toast holder was yanked up onto the watermark
+--     every frame no matter where the watermark was dragged. the clamp is
+--     REMOVED: the holder top is now always watermark bottom + 6, every
+--     frame, with no upper cap, so the cards can never overlap the
+--     watermark again - dragging the watermark anywhere (even behind the
+--     Roblox top bar) keeps the toasts glued under it; when the space left
+--     below is smaller than the cards, the cards clip at the screen edge
+--     instead of jumping over the watermark. hidden watermark still parks
+--     the holder at the same default top-left spot as before.
+--   * nothing else was touched: Target heli / auto refill mag / aimbot /
+--     silent aim / ESP / loot / movement / vehicle NPCs keep their exact
+--     previous behaviour and timing. the GetConfig "_build" tag is bumped
+--     to "moneyblox v23.33".
+-- moneyblox | v23.32 (round 8, this build, per request):
+--   * FIX "Target heli on, shots on the heli never land / no damage" - found
+--     by diffing this build's whole heli shot chain against the pin.reta V2
+--     reference (the script the feature was ported from), line by line:
+--       1. the auto-wall pass (target_wall_penetration) treated EVERY vehicle
+--          part that is not a player hitbox as COVER to penetrate: the ray to
+--          the heli aim part first touches the hull / rotor / glass, the
+--          hitbox whitelist misses, the armor-penetration walk runs on the
+--          vehicle shell itself and always fails -> the heli was skipped on
+--          every visibility pass and Silent auto-shoot never fired at it.
+--          now any part of a MI24V / BTR80 target counts as a valid hit
+--          surface (the same part-name patterns the reference script
+--          whitelists: Mi24 / Prop_ / Hull / BTR / Pilot), so reaching the
+--          vehicle = shootable. player targets keep the exact old hitbox
+--          whitelist byte-for-byte.
+--       2. the same wall-pen walk had no flight cap: aiming UP at a flying
+--          heli produced an all-air trajectory that never hits anything and
+--          the while-true walk spun forever (stalled aimbot pass). it now
+--          stops after 2 seconds of simulated flight, like a real projectile.
+--       3. without auto-wall the heli pick required the aim ray to hit a
+--          descendant of the vehicle model; an invisible / non-queryable aim
+--          part in open sky (raycast hit NOTHING at all) read as BLOCKED. a
+--          clean line (nothing between the eye and the aim part) now counts
+--          as shootable for vehicle targets, and when auto-wall fails on a
+--          vehicle the plain line check runs as a fallback - the reference
+--          script fires its heli packet shot with no visibility requirement
+--          at all, so this only closes the same gap.
+--       4. the ProjectileInflict hook swallowed the game's own validated
+--          vehicle hits (the CharacterController yield exists to suppress
+--          silent-aim-conflicting PLAYER reports; a vehicle has no silent
+--          report to contradict) - manual shots at the heli with Silent aim
+--          on never registered. vehicle inflicts now pass through.
+--       5. the script's own packet-shot inflict on a vehicle kept the +5
+--          player timing shape; the reference sends tick() RAW for its packet
+--          shots (the +5 is only wired for its "new" method). vehicle
+--          inflicts now keep the raw timing, player inflicts keep the +5.
+--   * "Moderator checker" + "0/0 stat detector" toast cards are BIGGER and
+--     moved to the TOP-LEFT of the screen, directly UNDER the watermark
+--     (400px wide, TextSize 19, accent bar on the left edge, cards slide in
+--     from the left). the holder follows the watermark every frame, so after
+--     dragging the watermark anywhere the toasts stay glued underneath it;
+--     with the watermark hidden they park at the default top-left spot.
+--   * the watermark is now DRAGGABLE: hold the left mouse button (or touch)
+--     on it and move - it clamps inside the screen bounds and the click is
+--     sunk by the watermark itself, so dragging never fires the weapon.
+--     the position is session-only (not saved to config).
+--   * config safe: no flags added, removed or re-keyed; configs saved by
+--     older builds load unchanged. the GetConfig "_build" tag is bumped to
+--     "moneyblox v23.32". nothing else was touched: aimbot / silent aim /
+--     ESP / loot / movement / inventory checker keep their exact previous
+--     behaviour and timing.
 -- moneyblox | v23.31 (round 7, this build, per request):
 --   * "Inventory Circle" is now the VISUAL toggle only and the checker's
 --     fixed screen-center target zone NEVER turns off with it. previously
@@ -2104,6 +2175,42 @@ local Library, Utility = LPH_JIT(function()
                         BackgroundColor3 = Color3.fromRGB(42, 153, 255),
                         Parent = ScreenGuiPopups,
                 }, { BackgroundColor3 = "accent" })
+                -- v23.32: the watermark can be DRAGGED (hold the left mouse button or
+                -- touch on it and move). the click is sunk by the watermark frame
+                -- itself (Active = true), so dragging never leaks to the game (no
+                -- accidental gun fire). the position clamps inside the screen bounds
+                -- and is session-only (not saved to config). Library.WatermarkHolder
+                -- lets other overlays (the checker toasts) stay glued below it while
+                -- it moves.
+                Library.WatermarkHolder = holder
+                holder.Active = true
+                do
+                        local wm_dragging = false
+                        local wm_drag_origin, wm_holder_origin
+                        Utility.Signal(holder.InputBegan:Connect(function(input)
+                                if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                                        wm_dragging = true
+                                        wm_drag_origin = Vector2.new(input.Position.X, input.Position.Y)
+                                        wm_holder_origin = Vector2.new(holder.AbsolutePosition.X, holder.AbsolutePosition.Y)
+                                end
+                        end))
+                        Utility.Signal(UserInputService.InputChanged:Connect(function(input)
+                                if not wm_dragging then return end
+                                if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+                                        local viewport = ScreenGuiPopups.AbsoluteSize
+                                        local next_x = wm_holder_origin.X + (input.Position.X - wm_drag_origin.X)
+                                        local next_y = wm_holder_origin.Y + (input.Position.Y - wm_drag_origin.Y)
+                                        next_x = math.clamp(next_x, 0, math.max(0, viewport.X - holder.AbsoluteSize.X))
+                                        next_y = math.clamp(next_y, 0, math.max(0, viewport.Y - holder.AbsoluteSize.Y))
+                                        holder.Position = UDim2.new(0, math.floor(next_x), 0, math.floor(next_y))
+                                end
+                        end))
+                        Utility.Signal(UserInputService.InputEnded:Connect(function(input)
+                                if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                                        wm_dragging = false
+                                end
+                        end))
+                end
                 local background = Utility.New("Frame", {
                         Name = "background",
                         Position = UDim2.new(0, 1, 0, 1),
@@ -3273,7 +3380,7 @@ local Library, Utility = LPH_JIT(function()
                         end
                 end
                 Library.LastSaveSkipped = skipped
-                Config["_build"] = "moneyblox v23.31"
+                Config["_build"] = "moneyblox v23.33"
                 return HttpService:JSONEncode(Config)
         end
 
@@ -3794,14 +3901,37 @@ do
 
         local calculate_penetration, hitboxes = project_delta.calculate_penetration, project_delta.hitboxes
 
+        -- v23.32: vehicle hit surfaces (Target heli) - the same part-name patterns
+        -- the reference script whitelists for the MI24V / BTR80 vehicles. the
+        -- vehicle hull / rotor / glass are NOT player hitboxes, so without this the
+        -- wall-pen walk below treated the vehicle shell as cover to penetrate.
+        local is_vehicle_hit_surface = function(name)
+                return name:find("Mi24") ~= nil or name:find("Prop_") ~= nil
+                        or name:find("Hull") ~= nil or name:find("BTR") ~= nil
+                        or name:find("Pilot") ~= nil
+        end
+        project_delta.is_vehicle_hit_surface = is_vehicle_hit_surface
+
         project_delta.target_wall_penetration = LPH_NO_VIRTUALIZE(function(origin, target_character, target_part, target_position, bullet_stats)
                 local character = LocalPlayer.Character
                 weapon_params.FilterDescendantsInstances = { character, Camera, global_ignorelist_proj }
 
                 local penetration_power, muzzle_velocity = bullet_stats:GetAttribute("ArmorPen"), bullet_stats:GetAttribute("MuzzleVelocity")
 
+                -- v23.32: Target heli - when the target IS one of the vehicle models,
+                -- reaching ANY part of it counts as the hit (its own shell must not be
+                -- walked as armor). player targets keep the old hitbox whitelist.
+                local target_model_name = (typeof(target_character) == "Instance") and target_character.Name or ""
+                local target_is_vehicle = target_model_name == "MI24V" or target_model_name == "BTR80"
+
                 local direction = (target_position - origin).Unit * muzzle_velocity * 1/120
-                while true do
+                -- v23.32: flight cap (2 seconds of simulated trajectory). aiming UP at
+                -- a flying heli used to build an all-air trajectory that never hits
+                -- anything and this while-true walk spun on it forever, stalling the
+                -- whole aimbot pass. a real projectile dies at range, so does the walk.
+                local flight_left = muzzle_velocity * 2
+                while flight_left > 0 do
+                        flight_left -= direction.Magnitude
                         local raycast_result = _Raycast(workspace, origin, direction, weapon_params)
 
                         if not raycast_result then
@@ -3811,8 +3941,12 @@ do
 
                         local hit_instance, hit_pos = raycast_result.Instance, raycast_result.Position
 
-                        if _IsDescendantOf(hit_instance, target_character) and hitboxes[hit_instance.Name] then
-                                return true
+                        if _IsDescendantOf(hit_instance, target_character) then
+                                -- v23.32: vehicle targets accept any part of the vehicle model;
+                                -- player targets keep the exact old hitbox whitelist gate.
+                                if hitboxes[hit_instance.Name] or (target_is_vehicle and is_vehicle_hit_surface(hit_instance.Name)) then
+                                        return true
+                                end
                         end
 
                         local pen_rem, pen_pos = calculate_penetration(hit_instance, hit_pos, direction, penetration_power)
@@ -8998,7 +9132,18 @@ do
 
                                                 if autowall and bullet_stats then
                                                         vis_budget -= 3 -- wall penetration walks several rays per call
-                                                        if not target_wall_penetration(hmm_origin, character, hitscan_part, hitscan_part.Position, bullet_stats) then continue end
+                                                        if not target_wall_penetration(hmm_origin, character, hitscan_part, hitscan_part.Position, bullet_stats) then
+                                                                -- v23.32: Target heli - the reference script never gates its
+                                                                -- heli shot on a wall-pen walk at all. when the walk fails on
+                                                                -- a vehicle the plain line check decides instead (a clean
+                                                                -- line to the aim part = shootable); real cover still blocks.
+                                                                if is_heli_target then
+                                                                        local heli_vis, heli_res = is_visible(hmm_origin, character, hitscan_part)
+                                                                        if not (heli_vis or heli_res == nil) then continue end
+                                                                else
+                                                                        continue
+                                                                end
+                                                        end
 
                                                         target_part, target_player, target_character = hitscan_part, player, character
                                                         picked_target = true
@@ -9010,7 +9155,14 @@ do
                                                 -- v23.23: vehicle parts are not player hitboxes -
                                                 -- for heli targets the ray alone decides (it must
                                                 -- hit the vehicle model, which is_visible guarantees)
-                                                if not vis then continue end
+                                                -- v23.32: Target heli - a ray that hits NOTHING between the eye
+                                                -- and the aim part is a clean line (the vehicle aim parts can be
+                                                -- invisible / non-queryable proxies floating in open sky); that
+                                                -- used to read as blocked and the heli was skipped forever.
+                                                -- player targets keep the old gate exactly.
+                                                if not vis then
+                                                        if not (is_heli_target and res == nil) then continue end
+                                                end
                                                 if not (is_heli_target or valid_hitboxes[res.Instance.Name]) then continue end
 
                                                 target_part, target_player, target_character = hitscan_part, player, character
@@ -12874,6 +13026,29 @@ do
                         local remote_name = self.Name
                         if remote_name == "ProjectileInflict" then
                                 local args = {...}
+                                -- v23.32: vehicle inflicts (Target heli). an inflict whose part
+                                -- belongs to the MI24V / BTR80 vehicle models gets two fixes:
+                                --   * the game's own validated vehicle hit (manual shots /
+                                --     force-hit bullets) is no longer swallowed by the
+                                --     CharacterController yield - that yield only exists to
+                                --     suppress silent-aim-conflicting PLAYER reports and a
+                                --     vehicle has no silent report to contradict, which is why
+                                --     manual shots at the heli never registered damage;
+                                --   * the packet-shot vehicle inflict keeps the reference
+                                --     script's RAW tick timing (pin.reta shoot_weapon_packet
+                                --     sends tick() untouched) instead of the +5 player shape.
+                                local inflict_part = args[1]
+                                local is_vehicle_inflict = false
+                                if typeof(inflict_part) == "Instance" then
+                                        local inflict_node = inflict_part.Parent
+                                        while inflict_node and inflict_node ~= workspace do
+                                                if heli_model_names[inflict_node.Name] then
+                                                        is_vehicle_inflict = true
+                                                        break
+                                                end
+                                                inflict_node = inflict_node.Parent
+                                        end
+                                end
                                 -- v23.28: a CharacterController-sent inflict now PASSES
                                 -- THROUGH when it belongs to a LIVE manipulation /
                                 -- corner-shoot shot (silent mode + solved origin + the seed
@@ -12883,15 +13058,15 @@ do
                                 -- validation is real, and yielding it was the last blocker
                                 -- that kept manual-shot damage from registering. every other
                                 -- CharacterController inflict keeps the exact old yield
-                                -- behaviour.
+                                -- behaviour (v23.32: vehicle inflicts pass through too).
                                 local manip_inflict = aimbot_mode == "Silent"
                                         and cheat.manip_active_origin ~= nil
                                         and args[3] ~= nil
                                         and bullet_infos[args[3]] ~= nil
-                                if debugtraceback():find("CharacterController") and not manip_inflict then
+                                if debugtraceback():find("CharacterController") and not manip_inflict and not is_vehicle_inflict then
                                         return coroutine.yield()
                                 end
-                                if aimbot_mode == "Silent" then
+                                if aimbot_mode == "Silent" and not is_vehicle_inflict then
                                         -- v23.27: nil-guarded exactly like the reference
                                         -- script's ProjectileInflict hook - an inflict
                                         -- whose seed has no stored FireProjectile info
@@ -13395,7 +13570,8 @@ do
 
         -- =====================================================================
         -- Player checker: name list (file 2) + 0/0 stat alerts
-        -- Toast notifications are shown at the bottom-right edge of the screen
+        -- Toast notifications are shown at the TOP-LEFT edge of the screen,
+        -- directly UNDER the (draggable) watermark
         -- =====================================================================
         -- ===== CONFIG : change the Name checker delay here =====
         local CHECKER_SCAN_DELAY = 5    -- scan servers every 5 seconds
@@ -13435,24 +13611,49 @@ do
         end
         
 
-        -- bottom-right toast holder (parented to the library popup gui, auto-cleaned on Unload)
+        -- v23.32: top-left toast holder UNDER the watermark (parented to the library
+        -- popup gui, auto-cleaned on Unload). the cards are bigger and slide in from
+        -- the left edge; the holder follows the draggable watermark every frame so
+        -- the toasts stay glued below it (with the watermark hidden they park at the
+        -- default top-left spot).
         local toast_holder = Utility.New("Frame", {
                 Name = "checker_toasts",
                 BackgroundTransparency = 1,
                 BorderColor3 = Color3.fromRGB(0, 0, 0),
                 BorderSizePixel = 0,
-                AnchorPoint = Vector2.new(1, 1),
-                Position = UDim2.new(1, -12, 1, -12),
-                Size = UDim2.new(0, 280, 1, -24),
+                AnchorPoint = Vector2.new(0, 0),
+                Position = UDim2.new(0, 6, 0, 96),
+                Size = UDim2.new(0, 400, 1, -108),
                 Parent = Library.ScreenGuiPopups,
         })
 
         Utility.New("UIListLayout", {
                 Padding = UDim.new(0, 6),
                 SortOrder = Enum.SortOrder.LayoutOrder,
-                VerticalAlignment = Enum.VerticalAlignment.Bottom,
+                VerticalAlignment = Enum.VerticalAlignment.Top,
                 Parent = toast_holder,
         })
+
+        -- v23.33: the holder top is ALWAYS the watermark's real bottom edge + 6.
+        -- the old build clamped that value with math.min(wm_bottom, screenH - 140)
+        -- "to keep the cards on screen" - on a short game window the clamp fires
+        -- FIRST and parks the holder back ON TOP of the watermark (that is exactly
+        -- the reported bug: cards covering the "Yuki premium" title row). the
+        -- clamp is gone; if the space under the watermark is smaller than the
+        -- cards, the cards now clip at the screen edge instead of jumping over it.
+        Utility.Signal(RunService.RenderStepped:Connect(function()
+                local wm = Library.WatermarkHolder
+                if wm and wm.Parent and wm.Visible then
+                        local wm_pos = wm.AbsolutePosition
+                        local wm_size = wm.AbsoluteSize
+                        local wm_bottom = wm_pos.Y + wm_size.Y + 6
+                        toast_holder.Position = UDim2.new(0, math.max(0, math.floor(wm_pos.X)), 0, math.floor(math.max(0, wm_bottom)))
+                        toast_holder.Size = UDim2.new(0, 400, 0, math.max(120, toast_holder.Parent.AbsoluteSize.Y - wm_bottom - 12))
+                else
+                        toast_holder.Position = UDim2.new(0, 6, 0, 96)
+                        toast_holder.Size = UDim2.new(0, 400, 1, -108)
+                end
+        end))
 
         local toast_order = 0
         local toast_stack = { }
@@ -13479,7 +13680,7 @@ do
                 if holder then
                         task.spawn(function()
                                 pcall(function()
-                                        Library.Tween(card, { Position = UDim2.new(1, 0, 0, 0) })
+                                        Library.Tween(card, { Position = UDim2.new(-1, 0, 0, 0) })
                                 end)
                                 task.wait(Library.TweenSpeed)
                                 pcall(function()
@@ -13516,15 +13717,15 @@ do
                         BorderColor3 = Color3.fromRGB(0, 0, 0),
                         BorderSizePixel = 0,
                         AutomaticSize = Enum.AutomaticSize.Y,
-                        Position = UDim2.new(1, 0, 0, 0),
-                        Size = UDim2.new(0, 280, 0, 0),
+                        Position = UDim2.new(-1, 0, 0, 0),
+                        Size = UDim2.new(0, 400, 0, 0),
                         Parent = holder,
                 }, { BackgroundColor3 = "background" })
 
                 Utility.New("Frame", {
                         Name = "accent",
-                        Position = UDim2.new(1, -2, 0, 0),
-                        Size = UDim2.new(0, 2, 1, 0),
+                        Position = UDim2.new(0, 0, 0, 0),
+                        Size = UDim2.new(0, 3, 1, 0),
                         BackgroundColor3 = accent or Color3.fromRGB(220, 100, 100),
                         BorderColor3 = Color3.fromRGB(0, 0, 0),
                         BorderSizePixel = 0,
@@ -13537,20 +13738,20 @@ do
                         RichText = true,
                         Text = text,
                         TextColor3 = Color3.fromRGB(230, 230, 230),
-                        TextSize = 15,
+                        TextSize = 19,
                         TextWrapped = true,
                         TextXAlignment = Enum.TextXAlignment.Left,
                         TextYAlignment = Enum.TextYAlignment.Top,
                         BackgroundTransparency = 1,
-                        Position = UDim2.new(0, 8, 0, 0),
-                        Size = UDim2.new(1, -18, 0, 0),
+                        Position = UDim2.new(0, 12, 0, 0),
+                        Size = UDim2.new(1, -20, 0, 0),
                         AutomaticSize = Enum.AutomaticSize.Y,
                         Parent = card,
                 }, { TextColor3 = "text" })
 
                 Utility.New("UIPadding", {
-                        PaddingTop = UDim.new(0, 6),
-                        PaddingBottom = UDim.new(0, 6),
+                        PaddingTop = UDim.new(0, 8),
+                        PaddingBottom = UDim.new(0, 8),
                         Parent = label,
                 })
 

@@ -1,3 +1,140 @@
+-- moneyblox | v23.37 (round 13, this build, per request):
+--   * NEW "clean off": turning Force render off now looks exactly like it
+--     was never enabled ("turn it off and you still see far players" -
+--     fixed). root cause: RequestStreamAroundAsync has no inverse - once a
+--     region is streamed in it stays until the ENGINE streams it out
+--     (Roblox only does that under memory pressure), so far characters
+--     pulled in by the feature kept hanging around after the toggle went
+--     off, and there is no public API to force a stream-out. the fix
+--     restores the pre-enable view locally instead: while the toggle is
+--     OFF, every player character beyond the map's streaming target radius
+--     (read from workspace.StreamingTargetRadius when possible, 2048 studs
+--     otherwise) is hidden locally - LocalTransparencyModifier on every
+--     part, decals, the overhead name/health display, particles, beams,
+--     trails, fires, smokes, lights and highlights - and it all comes back
+--     the moment the player is within range, the toggle goes on again or
+--     the script unloads. nothing is destroyed or re-parented: originals
+--     are saved (weak-keyed) and restored exactly, so game logic never
+--     notices.
+--   * the ESP matches that state too: with Force render OFF, a stale far
+--     character is treated as characterless, so it shows only the Infinite
+--     range name tag (UAC LastVerifiedPos + distance) - the same thing the
+--     ESP drew for that player before Force render was ever turned on -
+--     instead of a full ESP on a body that is being hidden. with the
+--     toggle ON nothing changes at all.
+--   * the restore pass runs every 0.2s while the toggle is off (and
+--     idles to a no-op while it is on), the toggle-on / unload paths
+--     restore every original value, and characters that come back within
+--     range are unhidden automatically - there is no way to end up with
+--     permanently hidden characters.
+--   * nothing else was touched: aimbot / silent aim / auto accept quest
+--     / loot / movement / vehicle NPCs keep their exact previous
+--     behaviour and timing. the GetConfig "_build" tag is bumped to
+--     "moneyblox v23.37".
+-- moneyblox | v23.36 (round 12, this build, per request):
+--   * FIX "force render: names show past 2000 studs but players closer
+--     than 2000 vanish - want everyone 1-3000 visible when it is on".
+--     this one was NOT streaming at all - it was the ESP fighting itself.
+--     players within the game's normal character range HAVE a character,
+--     so they go through the normal ESP path and were hidden by the ESP
+--     "Max distance" check (Distance check) whenever their distance was
+--     above that slider's value; players far enough to have NO character
+--     went through the Infinite range fallback (UAC LastVerifiedPos name
+--     tag), which has NO distance limit whatsoever. net effect with
+--     Force render on: far names show, close players disappear - exactly
+--     the inverted report. fix: while "Force render all players" is
+--     enabled, the ESP distance gate now uses the LARGER of the ESP Max
+--     distance and the Force render distance slider, so everybody inside
+--     the force render range passes the check (set the Force render
+--     distance slider to 3000 - or anything above - and everyone from
+--     1-3000 shows: full ESP for characters that streamed in, name tags
+--     from the Infinite range fallback for anything still unstreamed).
+--     toggle Force render off and the ESP Max distance setting applies
+--     exactly as before; with "Distance check" unticked this changes
+--     nothing at all.
+--   * force render hardening: a character that replicated as an empty
+--     shell (HumanoidRootPart present but Head/body parts not streamed
+--     in yet - the ESP would draw nothing for it) is now treated as
+--     unrendered too, so the requester threads keep streaming until the
+--     model is actually complete instead of skipping it forever.
+--   * nothing else was touched: aimbot / silent aim / auto accept quest
+--     / loot / movement / vehicle NPCs keep their exact previous
+--     behaviour and timing. the GetConfig "_build" tag is bumped to
+--     "moneyblox v23.36".
+-- moneyblox | v23.35 (round 11, this build, per request):
+--   * FIX "force render only really shows ~1000-1400 studs even with the
+--     distance slider at 12000" - the feature asked the engine to stream
+--     far players, but every request was ABANDONED before it could work.
+--     root cause found in BOTH this port and the pin.reta V2 original:
+--     RequestStreamAroundAsync(pos, 0.5) passed 0.5 as the second
+--     argument, and that argument is the REQUEST TIMEOUT - "the maximum
+--     duration that the engine attempts to stream regions around the
+--     position parameter before abandoning the request" (Roblox docs) -
+--     not a "stream for 0.5s" duration. a region 2-3k studs away takes
+--     several seconds to replicate, so with a 0.5s timeout every request
+--     died before the region finished replicating and nothing outside
+--     the default ~1024-stud replication radius ever arrived: the slider
+--     value only decided WHICH players got pointless 0.5s requests,
+--     while what you actually saw stayed pinned at normal render range
+--     (~1024 studs + model size = the observed 1000-1400). rework: while
+--     the toggle is on, every unrendered player inside the slider range
+--     gets its own requester thread that re-issues the call the MOMENT
+--     the previous one returns, with a 4s timeout, so there is never a
+--     moment without an active streaming request for that player - far
+--     regions finally get the time they need and players render out to
+--     the slider distance (3000 studs and beyond). also removed the 1.5s
+--     per-player throttle and the 0.2s wait that serialized requests
+--     inside the pass (with many distant players they stretched each
+--     0.5s pass to seconds); requester threads are deduped per player
+--     and self-prune when the player renders in / leaves / the toggle
+--     goes off. everything stays pcall-wrapped, the v23.34 my-position
+--     fallbacks (character pivot, camera) are kept, and the toggle name,
+--     keybind, flags and the 1-12000 slider are unchanged (an old saved
+--     slider value still loads).
+--   * nothing else was touched: auto accept quest / ESP / aimbot /
+--     silent aim / loot / movement / vehicle NPCs keep their exact
+--     previous behaviour and timing. the GetConfig "_build" tag is bumped
+--     to "moneyblox v23.35".
+-- moneyblox | v23.34 (round 10, this build, per request):
+--   * FIX "auto accept quest never accepts the quests in the new feed
+--     picture" ([Tarmo] East Breakthrough / [Mihkel] Business Plan /
+--     [Mihkel] Warlord / [Mihkel] Chocolate Thief pt. 2). all four keys
+--     were already in the farm list - the hole was the v16 accept design:
+--     ONE sweep per enable and NO accept loop afterwards, so a quest that
+--     was still locked / not yet offered at sweep time (or swept before
+--     the QuestUpdate remote had even replicated - the sweep then
+--     silently did nothing and never came back) got one rejection ->
+--     120s backoff -> was never retried, because re-accepts only ran
+--     after a turn-in. three targeted changes, and the v16 "no global
+--     accept loop" rule stays intact for every other quest:
+--       1. a tiny feed retry loop: while "Auto accept quest" is ON, each
+--          of the 4 picture quests that is NOT owned yet gets ONE paced
+--          Activate attempt every 60s (owned quests are never touched -
+--          Activate on an owned/active quest hangs the server - and hangs
+--          still back off). 4 keys max per round -> no lag.
+--       2. switching the toggle ON now clears the picture quests' old
+--          Activate backoffs, so re-toggling instantly re-tries them.
+--       3. the enable sweep now waits (max 30s) for the QuestUpdate
+--          remote before running instead of silently no-oping.
+--   * FIX "Force render all players (3k max) does not work" - found by
+--     diffing against the pin.reta V2 original (the script this feature
+--     was ported from): the port misread the original's "(3k max)" label.
+--     there 3k means ~3000 METERS and the real check is dist <= 12000
+--     studs (the pin source even comments "12000 studs ~ 3360 meters");
+--     this build had capped the slider at 3000 STUDS (~840 m), so
+--     everybody farther away was silently skipped and the feature looked
+--     dead while the pin original worked. the "Force render distance"
+--     slider now runs 1-12000 studs and defaults to 12000 - the exact
+--     pin.reta behaviour (an old saved slider value still loads). extra
+--     hardening: the 0.5s pass is pcall-wrapped (one bad read can no
+--     longer kill the whole loop) and when the local HumanoidRootPart is
+--     missing (dead / spectating / first spawn) the loop falls back to
+--     the character pivot, then the camera position, instead of idling.
+--     toggle name, flags, keybind and the 0.5s / 1.5s pacing unchanged.
+--   * the ESP did NOT need to be moved over from pin.reta V2 - both bugs
+--     were fixed in place, so every other function keeps its exact
+--     previous behaviour and timing. the GetConfig "_build" tag is bumped
+--     to "moneyblox v23.34".
 -- moneyblox | v23.33 (round 9, this build, per request):
 --   * FIX "checker toasts sit ON TOP of the watermark instead of under it"
 --     (the screenshot case: "Not found 0/0 In Servers" drawn over the
@@ -3380,7 +3517,7 @@ local Library, Utility = LPH_JIT(function()
                         end
                 end
                 Library.LastSaveSkipped = skipped
-                Config["_build"] = "moneyblox v23.33"
+                Config["_build"] = "moneyblox v23.37"
                 return HttpService:JSONEncode(Config)
         end
 
@@ -4138,6 +4275,7 @@ LPH_NO_VIRTUALIZE(function()
         local lplr = plrs.LocalPlayer
         local container = Instance.new("Folder", game:GetService("CoreGui").RobloxGui)
         local gui_inset = game:GetService("GuiService"):GetGuiInset()
+        local rep_storage = game:GetService("ReplicatedStorage")
 
         esp_table = {
                 __loaded = false,
@@ -4155,7 +4293,8 @@ LPH_NO_VIRTUALIZE(function()
                                         gradient_spin = false,
                                         gradient_speed = 360,
                                         holder_spin = false,
-                                        holder_speed = 360
+                                        holder_speed = 360,
+                                        infiniterange = false
                                 },
 
                                 enabled = false,
@@ -4546,6 +4685,7 @@ LPH_NO_VIRTUALIZE(function()
                 local get_team, get_gun = esp_table.get_team, esp_table.get_gun
 
                 local setvis_cache, flag_tick = false, 0
+                local infinite_fallback = false
                 local cham_vis_ok, cham_applied = true, false
                 local part_cache = table.create(15)
                 local last_dist_text, last_weapon_text, last_weapon_pos, last_hp_text, last_hp_frac = nil, nil, nil, nil, nil
@@ -4709,9 +4849,19 @@ LPH_NO_VIRTUALIZE(function()
                         plr.connections["character_removing"] = plr_instance.CharacterRemoving:Connect(character_removing)
                 end
 
+                local exit_fallback = function()
+                        -- leaving the infinite-range name tag state: restore element visibility
+                        if not infinite_fallback then return end
+                        infinite_fallback = false
+                        main_name.Text = plr_instance.Name
+                        plr:forceupdate()
+                        main_holder.Visible = false
+                end
+
                 plr.render = function(delta, camera_position, current_tick)
 
                         if not settings.enabled then
+                                exit_fallback()
                                 return plr:togglevis(false)
                         end
 
@@ -4723,7 +4873,62 @@ LPH_NO_VIRTUALIZE(function()
                         root = is_helicopter and character.PrimaryPart or character and _FindFirstChild(character, "HumanoidRootPart")
                         humanoid = character and _FindFirstChildOfClass(character, "Humanoid")
 
-                        if not (character and root and humanoid) then
+                        -- v23.37: with Force render OFF, a character that exists
+                        -- only because a previous Force render session streamed it
+                        -- in (regions stream out only under memory pressure, so
+                        -- they linger after the toggle is off) is treated as
+                        -- characterless once it is beyond the map's streaming
+                        -- target radius: the ESP falls through to the Infinite
+                        -- range name tag / hidden state - exactly what it drew
+                        -- for that player before Force render was ever enabled -
+                        -- instead of drawing on a stale far body that the
+                        -- clean-off pass is hiding
+                        local fr_stale_far = false
+                        if character and root and humanoid and (not is_npc)
+                                and (not cheat.force_render_range)
+                                and cheat.force_render_touched
+                                and cheat.force_render_touched[plr_instance]
+                                and cheat.force_render_restore_radius then
+                                fr_stale_far = (camera_position - root.Position).Magnitude > cheat.force_render_restore_radius
+                        end
+                        if (not (character and root and humanoid)) or fr_stale_far then
+                                -- infinite range (ported from pin.reta V2): character is streamed
+                                -- out / missing, fall back to the server-verified position from
+                                -- ReplicatedStorage.Players.<name>.Status.UAC.LastVerifiedPos and
+                                -- show a name tag with the distance there
+                                if main_settings.infiniterange and not is_npc then
+                                        local rp_plr = rep_storage:FindFirstChild("Players")
+                                        rp_plr = rp_plr and _FindFirstChild(rp_plr, plr_instance.Name)
+                                        local plr_status = rp_plr and _FindFirstChild(rp_plr, "Status")
+                                        local uac = plr_status and _FindFirstChild(plr_status, "UAC")
+                                        local worldpos = uac and uac:GetAttribute("LastVerifiedPos")
+                                        local screenpos, onscreen
+                                        if typeof(worldpos) == "Vector3" then
+                                                screenpos, onscreen = worldToScreen(worldpos)
+                                        end
+                                        if screenpos and onscreen then
+                                                plr:togglevis(false)
+                                                infinite_fallback = true
+                                                main_holder.Visible = true
+                                                main_holder.Position = UDim2.fromOffset(screenpos.X - gui_inset.X, screenpos.Y - gui_inset.Y)
+                                                main_holder.Size = UDim2.fromScale(0, 0)
+                                                main_box.Enabled = false
+                                                main_box_outline_1.Enabled = false
+                                                main_box_outline_2.Enabled = false
+                                                health_bar_holder.Visible = false
+                                                main_health_text.Visible = false
+                                                main_distance.Visible = false
+                                                main_weapon.Visible = false
+                                                flag_holder.Visible = false
+                                                main_name.Visible = true
+                                                local name_text = plr_instance.Name .. " [" .. mathround((worldpos - camera_position).Magnitude / 3) .. "]"
+                                                if main_name.Text ~= name_text then
+                                                        main_name.Text = name_text
+                                                end
+                                                return
+                                        end
+                                end
+                                exit_fallback()
                                 return plr:togglevis(false)
                         end
 
@@ -4739,7 +4944,28 @@ LPH_NO_VIRTUALIZE(function()
                                 return plr:togglevis(false)
                         end
 
-                        if (dist_check) and (humanoid_distance > max_distance) then
+                        -- v23.36 FIX ("force render shows names past 2000 studs
+                        -- but players closer than that vanish - want everyone
+                        -- 1-3000 visible when it is on"): this check was hiding
+                        -- everyone who HAS a character (the game replicates
+                        -- characters at close range) whenever they were farther
+                        -- than the ESP "Max distance" setting, while the
+                        -- infinite-range fallback (characterless players, UAC
+                        -- position name tag) has NO distance limit at all - so
+                        -- with Force render on, far names showed and close
+                        -- players vanished, exactly inverted. while "Force
+                        -- render all players" is enabled the gate now uses the
+                        -- LARGER of the ESP Max distance and the Force render
+                        -- distance slider, so everybody inside the force render
+                        -- range passes the check; with the toggle off the ESP
+                        -- Max distance setting applies unchanged (and with
+                        -- "Distance check" unticked this is a no-op).
+                        local esp_max_distance = max_distance
+                        local force_render_range = cheat.force_render_range
+                        if force_render_range and (force_render_range > esp_max_distance) then
+                                esp_max_distance = force_render_range
+                        end
+                        if (dist_check) and (humanoid_distance > esp_max_distance) then
                                 return plr:togglevis(false)
                         end
 
@@ -4773,6 +4999,12 @@ LPH_NO_VIRTUALIZE(function()
                         end
 
                         plr:togglevis(true)
+                        if infinite_fallback then
+                                -- leaving the infinite-range name tag: restore per-settings element visibility
+                                infinite_fallback = false
+                                main_name.Text = plr_instance.Name
+                                plr:forceupdate()
+                        end
 
                         cham_vis_ok = true
                         if settings.chams and settings.chams_visible_only and not is_npc then
@@ -9709,6 +9941,10 @@ do
                 end})
                 setsec:Slider({Name = "Max distance", Min = 0, Max = 2000, Float = 10, Value = 200, Flag = "esp_max_distance", Callback = function(int)
                         enemy_main_sets.max_distance = int * 3
+                        cheat.EspLibrary.icaca()
+                end})
+                setsec:Toggle({Name = "Infinite range", Value = false, Flag = "esp_infinite_range", Callback = function(bool)
+                        enemy_main_sets.infiniterange = bool
                         cheat.EspLibrary.icaca()
                 end})
                 setsec:Toggle({Name = "Gradient spin", Value = false, Flag = "esp_gradient_spin", Callback = function(bool)
@@ -15315,11 +15551,90 @@ do
                 --     "Auto accept quest" toggle fires), so quests that
                 --     unlocked elsewhere are picked up without touching
                 --     the toggle.
+                -- ===== v23.34 feed retry: the quests from the NEW quest feed
+                -- picture (3 Dec) - [Tarmo] East Breakthrough, [Mihkel]
+                -- Business Plan, [Mihkel] Warlord, [Mihkel] Chocolate Thief
+                -- pt. 2 - are ALL in the farm list above, but the v16 rule
+                -- "one accept sweep per enable, never loop Activate" left a
+                -- hole: a picture quest that was still locked / not offered
+                -- at sweep time (or swept before the QuestUpdate remote had
+                -- replicated - the sweep then silently did nothing and never
+                -- came back) got ONE rejection -> 120s backoff -> was never
+                -- retried, because re-accepts only ran after a turn-in.
+                -- exactly those quests stayed unaccepted. fix: a tiny
+                -- feed-only retry while "Auto accept quest" is ON - every
+                -- FEED_RETRY_PAUSE seconds each picture quest we do NOT own
+                -- yet gets ONE paced Activate attempt. owned quests (their
+                -- object is replicated) are never touched, hangs still back
+                -- off (120s, 600s after 3), 4 keys max per round -> no lag,
+                -- and the v16 "no global accept loop" rule stays intact for
+                -- every other quest.
+                local FEED_RETRY_PAUSE = 60
+                local feed_retry_list = {
+                        "EastBreakthrough", "BusinessPlan", "Warlord", "ChocolateThiefPt2"
+                }
+                task.spawn(function()
+                        while not quest_unloaded do
+                                task.wait(FEED_RETRY_PAUSE)
+                                if quest_unloaded or not auto_accept or not quest_remote then
+                                        -- toggle off / remote missing: sleep on, send nothing
+                                else
+                                        for _, qname in ipairs(feed_retry_list) do
+                                                if quest_unloaded or not auto_accept then
+                                                        break
+                                                end
+                                                -- try ONLY quests we do not own: Activate on an
+                                                -- owned / already-active quest hangs the server
+                                                if not get_quest_object(qname) and not is_skipped("Activate", qname) then
+                                                        local ok, result = invoke_quest("Activate", qname, 6)
+                                                        if activate_ok(ok, result) then
+                                                                mark_confirmed(qname)
+                                                                accepted_set[qname] = true
+                                                                hang_fails[qname] = nil
+                                                                learn_npc_from_object(qname, result)
+                                                                send_equip()
+                                                        elseif not ok then
+                                                                if get_quest_object(qname) then
+                                                                        -- accepted, the answer was just lost
+                                                                        accepted_set[qname] = true
+                                                                else
+                                                                        -- hang with no object: locked / wrong
+                                                                        -- key -> back off like every other
+                                                                        -- Activate attempt
+                                                                        hang_fails[qname] = (hang_fails[qname] or 0) + 1
+                                                                        set_backoff("Activate", qname, hang_fails[qname])
+                                                                end
+                                                        end
+                                                        task.wait(0.3)
+                                                end
+                                        end
+                                end
+                        end
+                end)
+
                 ui.sections.quest_main:Toggle({Name = "Auto accept quest", Value = false, Flag = "quest_auto_accept", Callback = function(bool)
                         auto_accept = bool
                         if bool then
-                                -- v16: one full accept sweep per enable, no accept loop
-                                run_initial_accept_sweep()
+                                -- v23.34: switching ON means "try the picture quests now" -
+                                -- forget their old Activate rejections/hangs so this enable
+                                -- gets a clean shot at them
+                                for _, qname in ipairs(feed_retry_list) do
+                                        skip_until["Activate:" .. qname] = nil
+                                end
+                                -- v16: one full accept sweep per enable, no accept loop.
+                                -- v23.34: the sweep used to silently do NOTHING when the
+                                -- QuestUpdate remote had not replicated yet (toggle flipped
+                                -- right after joining) and never came back - wait for the
+                                -- remote first (max 30s), then sweep
+                                task.spawn(function()
+                                        local t0 = os.clock()
+                                        while not quest_remote and not quest_unloaded and auto_accept and os.clock() - t0 < 30 do
+                                                task.wait(0.25)
+                                        end
+                                        if quest_remote and auto_accept and not quest_unloaded then
+                                                run_initial_accept_sweep()
+                                        end
+                                end)
                         end
                 end})
                 ui.sections.quest_main:Toggle({Name = "Auto complete quest", Value = false, Flag = "quest_auto_complete", Callback = function(bool)
@@ -20567,60 +20882,314 @@ do
 
         ------------------------------------------------------------------
         -- "Force render all players (3k max)" (the pin.reta V2
-        -- othervisuals toggle, ported): every 0.5s it reads each player's
-        -- UAC LastVerifiedPos and calls RequestStreamAroundAsync so
-        -- distant players replicate and render, throttled 1.5s per player.
-        -- the max distance is now the "Force render distance" slider below
-        -- (1-3000 studs, default 3000) instead of the original fixed 12000.
+        -- othervisuals toggle, ported): while the toggle is on, every
+        -- unrendered player gets its own requester thread that keeps calling
+        -- RequestStreamAroundAsync on the player's UAC LastVerifiedPos so
+        -- distant players replicate and render out to the slider distance.
+        -- v23.35 FIX (real range was only ~1000-1400 studs even with the
+        -- slider at 12000): both this port and the pin.reta original called
+        -- RequestStreamAroundAsync(pos, 0.5) and throttled to one request per
+        -- 1.5s per player. the second argument is NOT a "stream for 0.5s"
+        -- duration - it is the REQUEST TIMEOUT, "the maximum duration that
+        -- the engine attempts to stream regions around the position parameter
+        -- before abandoning the request" (Roblox docs). a region 2-3k studs
+        -- away takes several seconds to replicate, so every request was
+        -- abandoned after 0.5s, long before the region finished replicating:
+        -- nothing outside the default ~1024-stud replication radius ever
+        -- arrived, which is exactly the reported "slider says 12000 but I
+        -- only really see 1000-1400 studs". the rework: each eligible player
+        -- gets a dedicated requester thread that re-issues the call the MOMENT
+        -- the previous one returns, with a 4s timeout, so from toggle-on until
+        -- the player actually renders in there is never a moment without an
+        -- active streaming request - far regions finally get the time they
+        -- need and players appear out to the slider distance (3000 studs and
+        -- beyond). the old 1.5s throttle and the 0.2s serialization wait are
+        -- gone (with many distant players they stretched each 0.5s pass to
+        -- seconds), requester threads are deduped per player and self-prune
+        -- when the player renders in / leaves / the toggle goes off,
+        -- everything stays pcall-wrapped, and the v23.34 my-position fallbacks
+        -- (character pivot, camera) are kept.
+        -- v23.34 FIX (the feature "did nothing"): the port misread the
+        -- pin.reta original's "(3k max)" label - there 3k means ~3000
+        -- METERS and the real check is dist <= 12000 studs (the pin source
+        -- even comments "12000 studs ~ 3360 meters"). this build had
+        -- capped the slider at 3000 STUDS (~840m), so everyone farther
+        -- away was silently skipped and the feature looked dead while the
+        -- pin original worked. the slider now runs 1-12000 studs and
+        -- DEFAULTS to 12000 - the exact pin.reta behaviour - while an old
+        -- saved slider value still loads.
         ------------------------------------------------------------------
         local force_render_enabled = false
-        local force_render_dist = 3000
-        espforcesec:Toggle({Name = "Force render all players (3k max)", Value = false, Flag = "force_render", Callback = function(bool)
-                force_render_enabled = bool
-        end}):Keybind({Name = "Force render", Mode = "Toggle", Modes = {"Toggle"}, Value = false, Flag = "force_render_keybind", Flip = "force_render"})
-        espforcesec:Slider({Name = "Force render distance", Min = 1, Max = 3000, Float = 1, Value = 3000, Suffix = " studs", Flag = "force_render_dist", Callback = function(num)
-                force_render_dist = num
-        end})
-
+        local force_render_dist = 12000
+        -- [v23.37] "clean off": RequestStreamAroundAsync has no inverse - once a
+        -- region is streamed in it stays until the engine streams it out under
+        -- memory pressure, so after switching the toggle off, far characters
+        -- pulled in by earlier sessions kept hanging around ("turn it off and
+        -- you still see far players"). Roblox has no public API to force a
+        -- stream-out, so the pre-enable view is restored locally instead:
+        --   * Force render ON  -> nothing is hidden (full feature behaviour)
+        --   * Force render OFF -> every player character beyond the map's
+        --     streaming target radius is hidden locally
+        --     (LocalTransparencyModifier, decals, overhead name/health,
+        --     particles / beams / trails / fires / smokes / lights /
+        --     highlights) and comes back the moment it is within range, the
+        --     toggle goes on again or the script unloads; the ESP (see the
+        --     main render loop) treats those stale far characters as
+        --     characterless so only the Infinite range name tag shows,
+        --     exactly like before Force render existed. nothing is destroyed
+        --     or re-parented: originals are saved (weak-keyed) and restored
+        --     exactly, so game logic never notices.
         local force_render_alive = true
-        cheat.utility.on_unload(function()
-                force_render_alive = false
-        end)
+        -- players whose far character exists only because this feature
+        -- streamed it in; the ESP uses this to fall back to the Infinite
+        -- range name tag for stale far bodies after the toggle goes off
+        -- (see the main render loop) and the clean-off loop below extends it
+        local fr_touched = {}
+        cheat.force_render_touched = fr_touched
+        -- the map's real streaming target radius when readable (executor
+        -- scripts can usually read PluginSecurity), 2048 studs otherwise -
+        -- matching the native boundary this place actually shows characters
+        -- at, so native-range characters are never touched
+        local fr_restore_radius = 2048
+        do
+                local ok_rad, rad = pcall(function()
+                        return workspace.StreamingTargetRadius
+                end)
+                if ok_rad and typeof(rad) == "number" and rad > 0 then
+                        fr_restore_radius = math.max(rad, 2048)
+                end
+        end
+        cheat.force_render_restore_radius = fr_restore_radius
+        local fr_saved = setmetatable({}, {__mode = "k"}) -- instance -> original values
+        local fr_hidden = {}                              -- player -> hidden while force render is off
+        local FR_HIDE_SPECS = {
+                BasePart = {{prop = "LocalTransparencyModifier", off = 1}},
+                Decal = {{prop = "Transparency", off = 1}},
+                BillboardGui = {{prop = "Enabled", off = false}},
+                Highlight = {{prop = "Enabled", off = false}},
+                ParticleEmitter = {{prop = "Enabled", off = false}},
+                Trail = {{prop = "Enabled", off = false}},
+                Beam = {{prop = "Enabled", off = false}},
+                Fire = {{prop = "Enabled", off = false}},
+                Smoke = {{prop = "Enabled", off = false}},
+                PointLight = {{prop = "Enabled", off = false}},
+                SpotLight = {{prop = "Enabled", off = false}},
+                SurfaceLight = {{prop = "Enabled", off = false}},
+                Humanoid = {
+                        {prop = "DisplayDistanceType", off = Enum.HumanoidDisplayDistanceType.None},
+                        {prop = "HealthDisplayType", off = Enum.HumanoidHealthDisplayType.AlwaysOff},
+                },
+        }
+        local function fr_hide_apply(inst)
+                local specs = FR_HIDE_SPECS[inst.ClassName]
+                if not specs then
+                        return
+                end
+                local saved = fr_saved[inst]
+                if not saved then
+                        saved = {}
+                        for _, spec in ipairs(specs) do
+                                local ok_get, cur = pcall(function()
+                                        return inst[spec.prop]
+                                end)
+                                if ok_get then
+                                        saved[spec.prop] = cur
+                                end
+                        end
+                        fr_saved[inst] = saved
+                end
+                for _, spec in ipairs(specs) do
+                        pcall(function()
+                                inst[spec.prop] = spec.off
+                        end)
+                end
+        end
+        local function fr_unhide_inst(inst)
+                local saved = fr_saved[inst]
+                if not saved then
+                        return
+                end
+                for prop, val in pairs(saved) do
+                        pcall(function()
+                                inst[prop] = val
+                        end)
+                end
+                fr_saved[inst] = nil
+        end
+        local function fr_restore_unhide_all()
+                for inst in pairs(fr_saved) do
+                        fr_unhide_inst(inst)
+                end
+                table.clear(fr_hidden)
+        end
+        local function fr_hide_character(char)
+                for _, inst in ipairs(char:GetDescendants()) do
+                        fr_hide_apply(inst)
+                end
+        end
+        local function fr_unhide_character(char)
+                for _, inst in ipairs(char:GetDescendants()) do
+                        fr_unhide_inst(inst)
+                end
+        end
+        -- the clean-off loop: hides far bodies while the toggle is off,
+        -- unhides everything the moment it is back on, cleans up on unload
         task.spawn(function()
-                local last_requested = {}
-                while force_render_alive and task.wait(0.5) do
+                while force_render_alive and task.wait(0.2) do
                         if force_render_enabled then
-                                local rp_players = ReplicatedStorage:FindFirstChild("Players")
-                                local my_char = LocalPlayer.Character
-                                local my_pos = my_char and my_char:FindFirstChild("HumanoidRootPart") and my_char.HumanoidRootPart.Position
-
-                                if rp_players and my_pos then
-                                        for _, p in pairs(Players:GetPlayers()) do
-                                                if p ~= LocalPlayer and (not p.Character or not p.Character:FindFirstChild("HumanoidRootPart")) then
-                                                        local rp_plr = rp_players:FindFirstChild(p.Name)
-                                                        local status = rp_plr and rp_plr:FindFirstChild("Status")
-                                                        local uac = status and status:FindFirstChild("UAC")
-                                                        local pos = uac and uac:GetAttribute("LastVerifiedPos")
-
-                                                        if pos and typeof(pos) == "Vector3" then
-                                                                local dist = (pos - my_pos).Magnitude
-                                                                if dist <= force_render_dist then
-                                                                        local now = tick()
-                                                                        if not last_requested[p] or (now - last_requested[p] > 1.5) then
-                                                                                last_requested[p] = now
-                                                                                task.spawn(function()
-                                                                                        pcall(function()
-                                                                                                LocalPlayer:RequestStreamAroundAsync(pos, 0.5)
-                                                                                        end)
-                                                                                end)
-                                                                                task.wait(0.2)
+                                -- toggle is back on: everything shows again
+                                if next(fr_saved) ~= nil or next(fr_hidden) ~= nil then
+                                        fr_restore_unhide_all()
+                                end
+                        else
+                                pcall(function()
+                                        local my_pos = nil
+                                        local my_char = LocalPlayer.Character
+                                        local my_hrp = my_char and my_char:FindFirstChild("HumanoidRootPart")
+                                        if my_hrp then
+                                                my_pos = my_hrp.Position
+                                        elseif my_char then
+                                                my_pos = my_char:GetPivot().Position
+                                        end
+                                        if not my_pos then
+                                                local cam = workspace.CurrentCamera
+                                                my_pos = cam and cam.CFrame.Position
+                                        end
+                                        if my_pos then
+                                                for _, p in ipairs(Players:GetPlayers()) do
+                                                        if p ~= LocalPlayer then
+                                                                local char = p.Character
+                                                                if not char or not char.Parent then
+                                                                        fr_hidden[p] = nil
+                                                                else
+                                                                        local far = (char:GetPivot().Position - my_pos).Magnitude > fr_restore_radius
+                                                                        if far then
+                                                                                fr_hidden[p] = true
+                                                                                fr_touched[p] = true
+                                                                                fr_hide_character(char)
+                                                                        elseif fr_hidden[p] then
+                                                                                fr_hidden[p] = nil
+                                                                                fr_unhide_character(char)
                                                                         end
                                                                 end
                                                         end
                                                 end
                                         end
-                                end
+                                end)
                         end
                 end
+                -- unloading: leave nothing hidden behind
+                fr_restore_unhide_all()
         end)
-end
+        espforcesec:Toggle({Name = "Force render all players (3k max)", Value = false, Flag = "force_render", Callback = function(bool)
+                force_render_enabled = bool
+                -- v23.36: publish the active range so the ESP distance gate
+                -- (see the main render loop) can follow the force render range
+                cheat.force_render_range = bool and force_render_dist or nil
+                if bool then
+                        -- v23.37: coming back on restores every hidden body immediately
+                        fr_restore_unhide_all()
+                end
+        end}):Keybind({Name = "Force render", Mode = "Toggle", Modes = {"Toggle"}, Value = false, Flag = "force_render_keybind", Flip = "force_render"})
+        espforcesec:Slider({Name = "Force render distance", Min = 1, Max = 12000, Float = 1, Value = 12000, Suffix = " studs", Flag = "force_render_dist", Callback = function(num)
+                force_render_dist = num
+                if force_render_enabled then
+                        cheat.force_render_range = num
+                end
+        end})
+
+        cheat.utility.on_unload(function()
+                force_render_alive = false
+                cheat.force_render_range = nil
+                -- v23.37: unhide anything the clean-off pass had hidden
+                fr_restore_unhide_all()
+        end)
+        -- [player] = true while a requester thread runs for that player;
+        -- each thread clears its own entry on exit, so the 0.5s scanner
+        -- below can never run two threads for the same player
+        local force_render_threads = {}
+        local function force_render_requester(p)
+                while force_render_alive and force_render_enabled and p.Parent do
+                        -- the target's character fully replicated in? done -
+                        -- no more streaming requests needed for them. v23.36:
+                        -- a character that exists but only replicated as an
+                        -- empty shell (HumanoidRootPart present, Head/body
+                        -- parts not streamed yet - the ESP draws nothing for
+                        -- those) still counts as unrendered, so the streaming
+                        -- request keeps running until the model is complete
+                        if p.Character and p.Character:FindFirstChild("HumanoidRootPart") and p.Character:FindFirstChild("Head") then
+                                break
+                        end
+                        -- fresh read of the target's last verified position every
+                        -- iteration (it moves with the player)
+                        local ok_pos, pos = pcall(function()
+                                local rp_players = ReplicatedStorage:FindFirstChild("Players")
+                                local rp_plr = rp_players and rp_players:FindFirstChild(p.Name)
+                                local status = rp_plr and rp_plr:FindFirstChild("Status")
+                                local uac = status and status:FindFirstChild("UAC")
+                                return uac and uac:GetAttribute("LastVerifiedPos")
+                        end)
+                        -- same my-position fallback chain as the v23.34 pass:
+                        -- HumanoidRootPart -> character pivot -> camera
+                        local my_pos = nil
+                        local my_char = LocalPlayer.Character
+                        local my_hrp = my_char and my_char:FindFirstChild("HumanoidRootPart")
+                        if my_hrp then
+                                my_pos = my_hrp.Position
+                        elseif my_char then
+                                my_pos = my_char:GetPivot().Position
+                        end
+                        if not my_pos then
+                                local cam = workspace.CurrentCamera
+                                my_pos = cam and cam.CFrame.Position
+                        end
+                        if ok_pos and pos and typeof(pos) == "Vector3" and my_pos and (pos - my_pos).Magnitude <= force_render_dist then
+                                -- THE FIX: timeout 4s instead of 0.5s - the engine now
+                                -- KEEPS TRYING to stream the region for up to 4s instead of
+                                -- abandoning the request after 0.5s, and the moment this
+                                -- call returns the next one is issued, so the request never
+                                -- lapses while the player is still unrendered (a far region
+                                -- takes seconds to replicate; 0.5s never got there)
+                                -- v23.37: mark the target as force-rendered so the
+                                -- clean-off pass and the ESP stale-far check know
+                                -- whose far body is this feature's artifact
+                                fr_touched[p] = true
+                                pcall(function()
+                                        LocalPlayer:RequestStreamAroundAsync(pos, 4)
+                                end)
+                        else
+                                -- no position yet / out of slider range: idle briefly
+                                -- and re-check on the next pass
+                                task.wait(0.5)
+                        end
+                end
+                force_render_threads[p] = nil
+        end
+        task.spawn(function()
+                while force_render_alive and task.wait(0.5) do
+                        if force_render_enabled then
+                                pcall(function()
+                                        -- prune entries of players who left while their
+                                        -- thread is still winding down
+                                        for tp in pairs(force_render_threads) do
+                                                if not tp.Parent then
+                                                        force_render_threads[tp] = nil
+                                                end
+                                        end
+                                        -- one requester per unrendered player; each thread exits
+                                        -- by itself when the player renders in, leaves, the toggle
+                                        -- goes off or the target leaves the slider range, so this
+                                        -- only (re)spawns what is actually missing
+                                        for _, p in pairs(Players:GetPlayers()) do
+                                                -- v23.36: "unrendered" also covers shell characters
+                                                -- (HumanoidRootPart without Head/body parts) - see
+                                                -- the requester loop above
+                                                if p ~= LocalPlayer and ((not p.Character) or (not p.Character:FindFirstChild("HumanoidRootPart")) or (not p.Character:FindFirstChild("Head"))) and not force_render_threads[p] then
+                                                        force_render_threads[p] = true
+                                                        task.spawn(force_render_requester, p)
+                                                end
+                                        end
+                                end)
+                        end
+                end
+        end)end

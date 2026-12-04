@@ -1,3 +1,12 @@
+-- moneyblox | v23.38 (round 14, per request):
+--   * auto accept quest now really takes the 4 picture quests ([Tarmo] East
+--     Breakthrough / [Mihkel] Business Plan / Warlord / Chocolate Thief pt.2):
+--     they are swept FIRST, an existing-but-not-Active quest object no longer
+--     counts as "owned", the retry runs every 15s with only a 20s backoff and
+--     an 8s timeout.
+--   * Force render: pin.reta V2 parity - shell characters (no Head) fall back
+--     to the LastVerifiedPos name tag instead of vanishing, and the stream
+--     request uses pin's exact call (timeout 0.5 + 0.2s pause).
 -- moneyblox | v23.37 (round 13, this build, per request):
 --   * NEW "clean off": turning Force render off now looks exactly like it
 --     was never enabled ("turn it off and you still see far players" -
@@ -30,7 +39,7 @@
 --   * nothing else was touched: aimbot / silent aim / auto accept quest
 --     / loot / movement / vehicle NPCs keep their exact previous
 --     behaviour and timing. the GetConfig "_build" tag is bumped to
---     "moneyblox v23.37".
+--     "moneyblox v23.38".
 -- moneyblox | v23.36 (round 12, this build, per request):
 --   * FIX "force render: names show past 2000 studs but players closer
 --     than 2000 vanish - want everyone 1-3000 visible when it is on".
@@ -3517,7 +3526,7 @@ local Library, Utility = LPH_JIT(function()
                         end
                 end
                 Library.LastSaveSkipped = skipped
-                Config["_build"] = "moneyblox v23.37"
+                Config["_build"] = "moneyblox v23.38"
                 return HttpService:JSONEncode(Config)
         end
 
@@ -4891,7 +4900,17 @@ LPH_NO_VIRTUALIZE(function()
                                 and cheat.force_render_restore_radius then
                                 fr_stale_far = (camera_position - root.Position).Magnitude > cheat.force_render_restore_radius
                         end
-                        if (not (character and root and humanoid)) or fr_stale_far then
+                        -- v23.38: pin.reta V2 parity - a character that replicated
+                        -- as a shell (no Head streamed in yet) is "not rendered":
+                        -- the ESP falls back to the LastVerifiedPos name tag
+                        -- instead of hiding the player (this was why far players
+                        -- vanished with Force render on)
+                        local fr_shell = false
+                        if character and root and humanoid and (not is_npc) and (not is_helicopter)
+                                and (not _FindFirstChild(character, "Head")) then
+                                fr_shell = true
+                        end
+                        if (not (character and root and humanoid)) or fr_stale_far or fr_shell then
                                 -- infinite range (ported from pin.reta V2): character is streamed
                                 -- out / missing, fall back to the server-verified position from
                                 -- ReplicatedStorage.Players.<name>.Status.UAC.LastVerifiedPos and
@@ -14425,7 +14444,7 @@ do
                 do
                         local picture_map = {
                                 Tarmo = { "EastBreakthrough", "ExpandingPt1", "ExpandingPt2", "LeakingTunnelsPt1", "LeakingTunnelsPt2" },
-                                Mihkel = { "BusinessPlan", "InvestmentOpportunity", "4DaysIn", "ExponentialGrowthPt1", "ExponentialGrowthPt2", "Warlord", "CrazyHandfulOfNothin" },
+                                Mihkel = { "BusinessPlan", "InvestmentOpportunity", "4DaysIn", "ExponentialGrowthPt1", "ExponentialGrowthPt2", "Warlord", "CrazyHandfulOfNothin", "ChocolateThiefPt1", "ChocolateThiefPt2" },
                                 Blaze = { "PizzaSinNombre" }
                         }
                         for npc_name, qlist in pairs(picture_map) do
@@ -15245,13 +15264,31 @@ do
                                         -- refresh the candidate pool once (quest book names)
                                         harvest_journey_names()
                                         -- 1) every confirmed quest: accept the ones we do not own yet
-                                        for _, quest_name in ipairs(get_quest_names()) do
+                                        -- v23.38: the 4 picture quests go FIRST
+                                        local ordered_names, seen_names = {}, {}
+                                        for _, fq in ipairs({ "EastBreakthrough", "BusinessPlan", "Warlord", "ChocolateThiefPt2" }) do
+                                                seen_names[fq] = true
+                                                table.insert(ordered_names, fq)
+                                        end
+                                        for _, nm in ipairs(get_quest_names()) do
+                                                if not seen_names[nm] then
+                                                        table.insert(ordered_names, nm)
+                                                end
+                                        end
+                                        for _, quest_name in ipairs(ordered_names) do
                                                 if quest_unloaded or not auto_accept or mygen ~= sweep_gen then
                                                         break
                                                 end
-                                                if not is_skipped("Activate", quest_name) and not should_skip("Activate", quest_name)
-                                                        and not get_quest_object(quest_name) then
-                                                        local ok, result = invoke_quest("Activate", quest_name, 3)
+                                                local feed_q = (quest_name == "EastBreakthrough" or quest_name == "BusinessPlan" or quest_name == "Warlord" or quest_name == "ChocolateThiefPt2")
+                                                local owned_now
+                                                if feed_q then
+                                                        owned_now = feed_owned(quest_name)
+                                                else
+                                                        owned_now = get_quest_object(quest_name) ~= nil
+                                                end
+                                                if (feed_q or not is_skipped("Activate", quest_name)) and not should_skip("Activate", quest_name)
+                                                        and not owned_now then
+                                                        local ok, result = invoke_quest("Activate", quest_name, feed_q and 8 or 3)
                                                         if activate_ok(ok, result) then
                                                                 accepted_set[quest_name] = true
                                                                 hang_fails[quest_name] = nil
@@ -15569,10 +15606,24 @@ do
                 -- off (120s, 600s after 3), 4 keys max per round -> no lag,
                 -- and the v16 "no global accept loop" rule stays intact for
                 -- every other quest.
-                local FEED_RETRY_PAUSE = 60
+                local FEED_RETRY_PAUSE = 15
                 local feed_retry_list = {
                         "EastBreakthrough", "BusinessPlan", "Warlord", "ChocolateThiefPt2"
                 }
+                -- v23.38: "owned" now means the quest object exists AND is Active.
+                -- a replicated object in any other state (offered / completed /
+                -- reset) used to count as owned, so the picture quests were
+                -- never tried
+                local function feed_owned(qname)
+                        local obj, state = quest_state(qname)
+                        if not obj then
+                                return false
+                        end
+                        if state == nil or state == "Active" then
+                                return true
+                        end
+                        return false
+                end
                 task.spawn(function()
                         while not quest_unloaded do
                                 task.wait(FEED_RETRY_PAUSE)
@@ -15585,8 +15636,10 @@ do
                                                 end
                                                 -- try ONLY quests we do not own: Activate on an
                                                 -- owned / already-active quest hangs the server
-                                                if not get_quest_object(qname) and not is_skipped("Activate", qname) then
-                                                        local ok, result = invoke_quest("Activate", qname, 6)
+                                                -- v23.38: no long backoff for the picture quests (a
+                                                -- 120s/600s pause made them effectively never retry)
+                                                if not feed_owned(qname) and not (skip_until["Activate:" .. qname] and os.clock() < skip_until["Activate:" .. qname]) then
+                                                        local ok, result = invoke_quest("Activate", qname, 8)
                                                         if activate_ok(ok, result) then
                                                                 mark_confirmed(qname)
                                                                 accepted_set[qname] = true
@@ -15601,8 +15654,7 @@ do
                                                                         -- hang with no object: locked / wrong
                                                                         -- key -> back off like every other
                                                                         -- Activate attempt
-                                                                        hang_fails[qname] = (hang_fails[qname] or 0) + 1
-                                                                        set_backoff("Activate", qname, hang_fails[qname])
+                                                                        skip_until["Activate:" .. qname] = os.clock() + 20
                                                                 end
                                                         end
                                                         task.wait(0.3)
@@ -21154,9 +21206,12 @@ do
                                 -- clean-off pass and the ESP stale-far check know
                                 -- whose far body is this feature's artifact
                                 fr_touched[p] = true
+                                -- v23.38: pin.reta V2 call shape (timeout 0.5, then a
+                                -- short pause) - the proven version that reaches 3000
                                 pcall(function()
-                                        LocalPlayer:RequestStreamAroundAsync(pos, 4)
+                                        LocalPlayer:RequestStreamAroundAsync(pos, 0.5)
                                 end)
+                                task.wait(0.2)
                         else
                                 -- no position yet / out of slider range: idle briefly
                                 -- and re-check on the next pass

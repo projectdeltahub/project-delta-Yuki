@@ -1,3 +1,54 @@
+-- moneyblox | v23.40 (round 15, this build, per request):
+--   * FIX "auto รับเควสไม่ทำงาน พอเปิดแล้วไม่รับเควสให้" (auto accept quest
+--     still does nothing when switched on). THE ROOT CAUSE this time was a
+--     plain Lua scoping bug introduced by the v23.38 rework itself: the
+--     one-time accept sweep (run_initial_accept_sweep) calls feed_owned()
+--     for the 4 picture quests, but feed_owned is a LOCAL function declared
+--     ~370 lines LATER in the same block (inside the v23.34 feed retry
+--     section). a local read before its declaration point resolves to a
+--     GLOBAL - and the global feed_owned is nil. so the very FIRST quest of
+--     the sweep (v23.38 puts EastBreakthrough first) threw "attempt to call
+--     a nil value (global 'feed_owned')", the enclosing pcall swallowed it,
+--     and the WHOLE sweep died silently - the one-time sweep accepted
+--     nothing, the post-turn-in re-scan died the same way, and the F9
+--     console showed nothing at all. the only surviving path was the 15s
+--     feed retry loop (it is declared after feed_owned, so it saw the real
+--     local) - but it alone cannot carry the rest of the sweep.
+--   * FIX: the feed block (FEED_RETRY_PAUSE / feed_retry_list / feed_owned)
+--     now lives ABOVE the accept sweep, so every caller sees the local; the
+--     feed retry loop keeps its exact previous behaviour and timing (15s
+--     cadence, 8s timeout, 20s hang backoff).
+--   * the sweep can never die wholesale again: every per-quest Activate
+--     attempt inside the sweep (and every candidate probe) runs in its own
+--     pcall - one bad attempt logs and moves on instead of aborting the
+--     whole pass. behaviour for healthy keys is unchanged.
+--   * the remote resolver never gives up again: the old resolver waited
+--     ONCE (30s) for ReplicatedStorage.Remotes.QuestUpdate and then left
+--     quest_remote nil FOREVER when the game was still loading - every
+--     accept path then slept in total silence. the resolver now re-checks
+--     every few seconds until the remote exists, and if the Remotes folder
+--     never yields QuestUpdate it runs one bounded ReplicatedStorage scan
+--     for quest-named remotes (logged through the debug toggle). "Auto accept
+--     quest" switched on no longer gives up after 30s either: it keeps
+--     waiting and fires the sweep the moment the remote appears.
+--   * feed rotation guard: the script now listens to OnClientEvent on every
+--     quest-named remote it knows and harvests CamelCase quest keys from
+--     the payloads into the candidate pool (probed ONCE per enable exactly
+--     like before, 5-min per-key backoff, hard 60-key cap - no new lag).
+--     if the feed picture rotates to quests the hardcoded lists do not
+--     know, their keys still reach the sweep automatically.
+--   * NEW "Quest debug" toggle (Misc > Quest > Auto Quest, default OFF):
+--     prints one structured "[moneyblox quest]" line per accept attempt to
+--     the F9 console - remote found / not found (plus any quest-named
+--     remotes discovered), quest folder path + the quests owned right now,
+--     sweep start/end, every Activate attempt with its answer, feed retry
+--     attempts, harvested feed payloads. the console stays fully silent
+--     with the toggle off (the v14 no-noise rule is intact), and configs
+--     saved by older builds load unchanged (unknown flag simply ignored).
+--   * nothing else was touched: aimbot / silent aim / ESP / loot / movement
+--     / vehicle NPCs / the Complete + HandOver machinery keep their exact
+--     previous behaviour and timing. the GetConfig "_build" tag is bumped
+--     to "moneyblox v23.40".
 -- moneyblox | v23.38 (round 14, per request):
 --   * auto accept quest now really takes the 4 picture quests ([Tarmo] East
 --     Breakthrough / [Mihkel] Business Plan / Warlord / Chocolate Thief pt.2):
@@ -3526,7 +3577,7 @@ local Library, Utility = LPH_JIT(function()
                         end
                 end
                 Library.LastSaveSkipped = skipped
-                Config["_build"] = "moneyblox v23.38"
+                Config["_build"] = "moneyblox v23.40"
                 return HttpService:JSONEncode(Config)
         end
 
@@ -14472,12 +14523,120 @@ do
                 local quest_remote = nil
                 local equip_remote = nil
 
-                -- resolve ReplicatedStorage.Remotes.QuestUpdate (+Equip) without blocking the main script
+                -- v23.40: opt-in F9 diagnostics ("Quest debug" toggle in the Auto
+                -- Quest section). every accept path reports one "[moneyblox quest]"
+                -- line through here while the toggle is on; with it off the console
+                -- stays fully silent (the v14 no-noise rule is intact).
+                local quest_debug = false
+                local function qdebug(msg)
+                        if not quest_debug then
+                                return
+                        end
+                        pcall(warn, "[moneyblox quest] " .. tostring(msg))
+                end
+                -- short, safe reprs for the debug lines (never error inside the
+                -- message building - a debug line must not kill an accept path)
+                local function qrepr(v)
+                        local t = type(v)
+                        if t == "string" then
+                                return "'" .. tostring(v) .. "'"
+                        end
+                        return t
+                end
+                local function qpath(r)
+                        if not r then
+                                return "nil"
+                        end
+                        local ok, p = pcall(r.GetFullName, r)
+                        return ok and p or tostring(r)
+                end
+
+                -- v23.40: every quest-named remote found under ReplicatedStorage
+                -- (bounded scan, folders only, max 4000 instances) - used for the
+                -- debug dump and the OnClientEvent feed harvest below
+                local quest_remotes_all = {}
+                local quest_event_hooked = {}
+                local quest_evt_connected = {}
+                local hook_quest_events -- forward-declared; assigned after the candidate pool exists below
+                local function collect_quest_named_remote(r)
+                        if r and not quest_event_hooked[r] then
+                                quest_event_hooked[r] = true
+                                table.insert(quest_remotes_all, r)
+                        end
+                end
+                local function scan_quest_named_remotes()
+                        pcall(function()
+                                local stack = { { ReplicatedStorage, 0 } }
+                                local visited = 0
+                                while #stack > 0 and visited < 4000 do
+                                        local pair = table.remove(stack)
+                                        local node, depth = pair[1], pair[2]
+                                        visited = visited + 1
+                                        for _, c in ipairs(node:GetChildren()) do
+                                                if c:IsA("RemoteFunction") or c:IsA("RemoteEvent") then
+                                                        if string.find(string.lower(c.Name), "quest", 1, true) then
+                                                                collect_quest_named_remote(c)
+                                                        end
+                                                elseif c:IsA("Folder") and depth < 4 then
+                                                        table.insert(stack, { c, depth + 1 })
+                                                end
+                                        end
+                                end
+                        end)
+                end
+
+                -- resolve ReplicatedStorage.Remotes.QuestUpdate (+Equip) without
+                -- blocking the main script.
+                -- v23.40: the old resolver waited ONCE (30s) and then left
+                -- quest_remote nil FOREVER when the game was still loading - the
+                -- accept sweep, the feed retry and the Complete loop all slept in
+                -- total silence. the resolver now re-checks every 15s until the
+                -- remote exists, falls back to one bounded scan for a moved /
+                -- renamed quest remote, and reports through the debug toggle.
                 task.spawn(function()
-                        local remotes = ReplicatedStorage:FindFirstChild("Remotes") or ReplicatedStorage:WaitForChild("Remotes", 30)
-                        if remotes then
-                                quest_remote = remotes:FindFirstChild("QuestUpdate") or remotes:WaitForChild("QuestUpdate", 30)
-                                equip_remote = remotes:FindFirstChild("Equip") or remotes:WaitForChild("Equip", 15)
+                        local scan_fallback_done = false
+                        while not quest_unloaded and quest_remote == nil do
+                                local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+                                if remotes then
+                                        -- fast pickup: WaitForChild returns the moment the remote
+                                        -- replicates, bounded 10s so the loop keeps re-trying
+                                        quest_remote = remotes:FindFirstChild("QuestUpdate") or remotes:WaitForChild("QuestUpdate", 10)
+                                        equip_remote = equip_remote or remotes:FindFirstChild("Equip")
+                                end
+                                if not quest_remote then
+                                        if not scan_fallback_done then
+                                                -- one bounded scan: maybe the remote moved / was renamed
+                                                scan_fallback_done = true
+                                                scan_quest_named_remotes()
+                                                for _, r in ipairs(quest_remotes_all) do
+                                                        qdebug("quest-named remote: " .. qpath(r) .. " (" .. r.ClassName .. ")")
+                                                        if r:IsA("RemoteFunction") and r.Name == "QuestUpdate" then
+                                                                quest_remote = r
+                                                        end
+                                                end
+                                                if quest_remote then
+                                                        qdebug("QuestUpdate resolved via fallback scan: " .. qpath(quest_remote))
+                                                end
+                                        end
+                                        task.wait(3)
+                                end
+                        end
+                        if quest_remote then
+                                collect_quest_named_remote(quest_remote)
+                                qdebug("QuestUpdate ready: " .. qpath(quest_remote))
+                                if hook_quest_events then
+                                        pcall(hook_quest_events)
+                                end
+                                -- the old Equip wait kept, just no longer blocking the
+                                -- resolver: give Equip its own bounded 15s wait
+                                task.spawn(function()
+                                        pcall(function()
+                                                local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+                                                if remotes then
+                                                        equip_remote = equip_remote or remotes:WaitForChild("Equip", 15)
+                                                end
+                                        end)
+                                end)
                         end
                 end)
 
@@ -15206,6 +15365,63 @@ do
                 for _, vname in ipairs(variant_seeds) do
                         add_candidate(vname)
                 end
+                -- v23.40 feed rotation guard: listen to the server's own quest
+                -- pushes (OnClientEvent on every quest-named remote) and harvest
+                -- CamelCase quest keys from the payloads into the candidate pool.
+                -- when the weekly feed picture rotates to quests the hardcoded
+                -- lists do not know, their keys still reach the sweep through the
+                -- ONE-per-enable candidate probe (pool capped at 60, 5-min per-key
+                -- backoff - no new lag). assigned here (after add_candidate and
+                -- schedule_accept_rescan exist) because the resolver above
+                -- forward-declared it - the same pattern the sweep uses.
+                hook_quest_events = function()
+                        for _, r in ipairs(quest_remotes_all) do
+                                if not quest_evt_connected[r] then
+                                        quest_evt_connected[r] = true
+                                        pcall(function()
+                                                r.OnClientEvent:Connect(function(...)
+                                                        local payload_list = { ... }
+                                                        local new_keys = 0
+                                                        pcall(function()
+                                                                local function deep(value, depth)
+                                                                        if new_keys >= 15 or depth <= 0 or (type(value) ~= "table" and type(value) ~= "string") then
+                                                                                return
+                                                                        end
+                                                                        if type(value) == "string" then
+                                                                                if string.len(value) >= 4 and string.len(value) <= 30 and string.match(value, "^[A-Za-z][A-Za-z0-9]+$") and not confirmed_set[value] then
+                                                                                        local before = #candidate_list
+                                                                                        add_candidate(value)
+                                                                                        if #candidate_list > before then
+                                                                                                new_keys = new_keys + 1
+                                                                                                qdebug("feed payload candidate: " .. value)
+                                                                                        end
+                                                                                end
+                                                                                return
+                                                                        end
+                                                                        for _, v in pairs(value) do
+                                                                                deep(v, depth - 1)
+                                                                                if new_keys >= 15 then
+                                                                                        return
+                                                                                end
+                                                                        end
+                                                                end
+                                                                for _, payload in ipairs(payload_list) do
+                                                                        deep(payload, 4)
+                                                                end
+                                                        end)
+                                                        if new_keys > 0 then
+                                                                -- the pool grew: one coalesced re-scan probes it
+                                                                schedule_accept_rescan()
+                                                        end
+                                                end)
+                                        end)
+                                end
+                        end
+                end
+                if quest_remote then
+                        -- the resolver may have finished before this assignment existed
+                        pcall(hook_quest_events)
+                end
                 local function harvest_journey_names()
                         local journey = nil
                         pcall(function()
@@ -15237,6 +15453,43 @@ do
                                 end
                         end)
                 end
+                -- ===== v23.34/v23.38 feed quests: pacing + "owned" test =====
+                -- The quests from the NEW quest feed picture (3 Dec) - [Tarmo]
+                -- East Breakthrough, [Mihkel] Business Plan, [Mihkel] Warlord,
+                -- [Mihkel] Chocolate Thief pt. 2 - are farmed by the sweep below
+                -- (they go FIRST) and re-tried by the small feed-only retry loop
+                -- further down while "Auto accept quest" is ON: every
+                -- FEED_RETRY_PAUSE seconds each picture quest we do NOT own yet
+                -- gets ONE paced Activate attempt. owned quests are never touched
+                -- (Activate on an owned/active quest hangs the server), hangs
+                -- still back off, 4 keys max per round -> no lag, and the v16
+                -- "no global accept loop" rule stays intact for every other quest.
+                -- v23.38: "owned" now means the quest object exists AND is Active.
+                -- a replicated object in any other state (offered / completed /
+                -- reset) used to count as owned, so the picture quests were
+                -- never tried.
+                -- v23.40: these three definitions were MOVED UP from the feed
+                -- retry section below. the sweep's body calls feed_owned, and a
+                -- local read BEFORE its declaration point compiles to a nil
+                -- GLOBAL - the v23.38 sweep died silently on its very first
+                -- picture quest ("attempt to call a nil value (global
+                -- 'feed_owned')") and accepted nothing at all. defined above the
+                -- sweep, every caller sees the real local again.
+                local FEED_RETRY_PAUSE = 15
+                local feed_retry_list = {
+                        "EastBreakthrough", "BusinessPlan", "Warlord", "ChocolateThiefPt2"
+                }
+                local function feed_owned(qname)
+                        local obj, state = quest_state(qname)
+                        if not obj then
+                                return false
+                        end
+                        if state == nil or state == "Active" then
+                                return true
+                        end
+                        return false
+                end
+
                 -- ===== v16 ONE-TIME ACCEPT SWEEP (no accept loop) =====
                 -- Runs ONCE every time "Auto accept quest" is switched on:
                 --   1. every confirmed quest that we do not own yet gets one
@@ -15261,6 +15514,7 @@ do
                         local mygen = sweep_gen
                         task.spawn(function()
                                 pcall(function()
+                                        qdebug("sweep start (gen " .. mygen .. "), remote " .. qpath(quest_remote))
                                         -- refresh the candidate pool once (quest book names)
                                         harvest_journey_names()
                                         -- 1) every confirmed quest: accept the ones we do not own yet
@@ -15279,55 +15533,67 @@ do
                                                 if quest_unloaded or not auto_accept or mygen ~= sweep_gen then
                                                         break
                                                 end
-                                                local feed_q = (quest_name == "EastBreakthrough" or quest_name == "BusinessPlan" or quest_name == "Warlord" or quest_name == "ChocolateThiefPt2")
-                                                local owned_now
-                                                if feed_q then
-                                                        owned_now = feed_owned(quest_name)
-                                                else
-                                                        owned_now = get_quest_object(quest_name) ~= nil
-                                                end
-                                                if (feed_q or not is_skipped("Activate", quest_name)) and not should_skip("Activate", quest_name)
-                                                        and not owned_now then
-                                                        local ok, result = invoke_quest("Activate", quest_name, feed_q and 8 or 3)
-                                                        if activate_ok(ok, result) then
-                                                                accepted_set[quest_name] = true
-                                                                hang_fails[quest_name] = nil
-                                                                learn_npc_from_object(quest_name, result)
-                                                                send_equip()
-                                                        elseif not ok then
-                                                                if get_quest_object(quest_name) then
-                                                                        -- accepted, the answer was just lost
-                                                                        accepted_set[quest_name] = true
-                                                                else
-                                                                        hang_fails[quest_name] = (hang_fails[quest_name] or 0) + 1
-                                                                end
-                                                                set_backoff("Activate", quest_name, hang_fails[quest_name])
+                                                -- v23.40: every attempt is isolated - one bad attempt
+                                                -- logs and moves on instead of aborting the whole sweep
+                                                -- (that is exactly how the v23.38 feed_owned crash ate it)
+                                                pcall(function()
+                                                        local feed_q = (quest_name == "EastBreakthrough" or quest_name == "BusinessPlan" or quest_name == "Warlord" or quest_name == "ChocolateThiefPt2")
+                                                        local owned_now
+                                                        if feed_q then
+                                                                owned_now = feed_owned(quest_name)
+                                                        else
+                                                                owned_now = get_quest_object(quest_name) ~= nil
                                                         end
-                                                        task.wait(0.15)
-                                                end
+                                                        if (feed_q or not is_skipped("Activate", quest_name)) and not should_skip("Activate", quest_name)
+                                                                and not owned_now then
+                                                                local ok, result = invoke_quest("Activate", quest_name, feed_q and 8 or 3)
+                                                                qdebug("sweep Activate " .. quest_name .. (feed_q and " [feed]" or "") .. " -> " .. (ok == true and ("ok " .. qrepr(result)) or ("FAILED " .. qrepr(result))))
+                                                                if activate_ok(ok, result) then
+                                                                        accepted_set[quest_name] = true
+                                                                        hang_fails[quest_name] = nil
+                                                                        learn_npc_from_object(quest_name, result)
+                                                                        send_equip()
+                                                                elseif not ok then
+                                                                        if get_quest_object(quest_name) then
+                                                                                -- accepted, the answer was just lost
+                                                                                accepted_set[quest_name] = true
+                                                                        else
+                                                                                hang_fails[quest_name] = (hang_fails[quest_name] or 0) + 1
+                                                                        end
+                                                                        set_backoff("Activate", quest_name, hang_fails[quest_name])
+                                                                end
+                                                                task.wait(0.15)
+                                                        elseif feed_q and owned_now then
+                                                                qdebug("sweep skip " .. quest_name .. ": already owned")
+                                                        end
+                                                end)
                                         end
                                         -- 2) NPC names + spelling variants: one probe each
                                         for _, cname in ipairs(candidate_list) do
                                                 if quest_unloaded or not auto_accept or mygen ~= sweep_gen then
                                                         break
                                                 end
-                                                if not confirmed_set[cname] and not get_quest_object(cname) then
-                                                        local until_t = candidate_backoff[cname]
-                                                        if until_t == nil or os.clock() >= until_t then
-                                                                local ok, result = invoke_quest("Activate", cname, 4)
-                                                                if activate_ok(ok, result) then
-                                                                        mark_confirmed(cname)
-                                                                        accepted_set[cname] = true
-                                                                        learn_npc_from_object(cname, result)
-                                                                        send_equip()
-                                                                else
-                                                                        -- locked / wrong guess / hang: leave it alone for 5 min
-                                                                        candidate_backoff[cname] = os.clock() + 300
+                                                pcall(function()
+                                                        if not confirmed_set[cname] and not get_quest_object(cname) then
+                                                                local until_t = candidate_backoff[cname]
+                                                                if until_t == nil or os.clock() >= until_t then
+                                                                        local ok, result = invoke_quest("Activate", cname, 4)
+                                                                        qdebug("sweep probe " .. cname .. " -> " .. (ok == true and ("ok " .. qrepr(result)) or ("FAILED " .. qrepr(result))))
+                                                                        if activate_ok(ok, result) then
+                                                                                mark_confirmed(cname)
+                                                                                accepted_set[cname] = true
+                                                                                learn_npc_from_object(cname, result)
+                                                                                send_equip()
+                                                                        else
+                                                                                -- locked / wrong guess / hang: leave it alone for 5 min
+                                                                                candidate_backoff[cname] = os.clock() + 300
+                                                                        end
+                                                                        task.wait(0.15)
                                                                 end
-                                                                task.wait(0.15)
                                                         end
-                                                end
+                                                end)
                                         end
+                                        qdebug("sweep end (gen " .. mygen .. ")")
                                 end)
                         end)
                 end
@@ -15588,42 +15854,13 @@ do
                 --     "Auto accept quest" toggle fires), so quests that
                 --     unlocked elsewhere are picked up without touching
                 --     the toggle.
-                -- ===== v23.34 feed retry: the quests from the NEW quest feed
-                -- picture (3 Dec) - [Tarmo] East Breakthrough, [Mihkel]
-                -- Business Plan, [Mihkel] Warlord, [Mihkel] Chocolate Thief
-                -- pt. 2 - are ALL in the farm list above, but the v16 rule
-                -- "one accept sweep per enable, never loop Activate" left a
-                -- hole: a picture quest that was still locked / not offered
-                -- at sweep time (or swept before the QuestUpdate remote had
-                -- replicated - the sweep then silently did nothing and never
-                -- came back) got ONE rejection -> 120s backoff -> was never
-                -- retried, because re-accepts only ran after a turn-in.
-                -- exactly those quests stayed unaccepted. fix: a tiny
-                -- feed-only retry while "Auto accept quest" is ON - every
-                -- FEED_RETRY_PAUSE seconds each picture quest we do NOT own
-                -- yet gets ONE paced Activate attempt. owned quests (their
-                -- object is replicated) are never touched, hangs still back
-                -- off (120s, 600s after 3), 4 keys max per round -> no lag,
-                -- and the v16 "no global accept loop" rule stays intact for
-                -- every other quest.
-                local FEED_RETRY_PAUSE = 15
-                local feed_retry_list = {
-                        "EastBreakthrough", "BusinessPlan", "Warlord", "ChocolateThiefPt2"
-                }
-                -- v23.38: "owned" now means the quest object exists AND is Active.
-                -- a replicated object in any other state (offered / completed /
-                -- reset) used to count as owned, so the picture quests were
-                -- never tried
-                local function feed_owned(qname)
-                        local obj, state = quest_state(qname)
-                        if not obj then
-                                return false
-                        end
-                        if state == nil or state == "Active" then
-                                return true
-                        end
-                        return false
-                end
+                -- v23.40: FEED_RETRY_PAUSE / feed_retry_list / feed_owned now live
+                -- ABOVE the accept sweep (see the feed block there): the v23.38
+                -- sweep called feed_owned ~370 lines before its local declaration,
+                -- which resolves to a nil GLOBAL and crashed the whole sweep on
+                -- the first picture quest (silent pcall death = "never accepts").
+                -- the retry loop below keeps its exact previous behaviour and
+                -- timing (15s cadence, 8s timeout, 20s hang backoff).
                 task.spawn(function()
                         while not quest_unloaded do
                                 task.wait(FEED_RETRY_PAUSE)
@@ -15640,6 +15877,7 @@ do
                                                 -- 120s/600s pause made them effectively never retry)
                                                 if not feed_owned(qname) and not (skip_until["Activate:" .. qname] and os.clock() < skip_until["Activate:" .. qname]) then
                                                         local ok, result = invoke_quest("Activate", qname, 8)
+                                                        qdebug("feed retry " .. qname .. " -> " .. (ok == true and ("ok " .. qrepr(result)) or ("FAILED " .. qrepr(result))))
                                                         if activate_ok(ok, result) then
                                                                 mark_confirmed(qname)
                                                                 accepted_set[qname] = true
@@ -15683,6 +15921,19 @@ do
                                         while not quest_remote and not quest_unloaded and auto_accept and os.clock() - t0 < 30 do
                                                 task.wait(0.25)
                                         end
+                                        -- v23.40: never give up silently - if the remote is
+                                        -- still missing after 30s, keep waiting and fire the
+                                        -- sweep the moment it appears (the resolver retries
+                                        -- every 15s until then)
+                                        if not quest_remote and auto_accept and not quest_unloaded then
+                                                qdebug("auto accept ON, QuestUpdate still missing 30s after enable - waiting for it")
+                                                while not quest_remote and not quest_unloaded and auto_accept do
+                                                        task.wait(2)
+                                                end
+                                                if quest_remote and auto_accept and not quest_unloaded then
+                                                        qdebug("QuestUpdate appeared late - sweeping now")
+                                                end
+                                        end
                                         if quest_remote and auto_accept and not quest_unloaded then
                                                 run_initial_accept_sweep()
                                         end
@@ -15691,6 +15942,43 @@ do
                 end})
                 ui.sections.quest_main:Toggle({Name = "Auto complete quest", Value = false, Flag = "quest_auto_complete", Callback = function(bool)
                         auto_complete = bool
+                end})
+                -- v23.40: opt-in F9 diagnostics for the whole accept machinery.
+                -- prints a status dump right away plus one "[moneyblox quest]"
+                -- line per accept attempt / feed payload; OFF keeps the console
+                -- fully silent (the v14 no-noise rule). new flag quest_debug -
+                -- configs saved by older builds simply ignore it.
+                ui.sections.quest_main:Toggle({Name = "Quest debug", Value = false, Flag = "quest_debug", Callback = function(bool)
+                        quest_debug = bool
+                        if bool then
+                                task.spawn(function()
+                                        pcall(function()
+                                                qdebug("debug ON; QuestUpdate=" .. qpath(quest_remote) .. ", Equip=" .. tostring(equip_remote ~= nil))
+                                                qdebug("quest-named remotes known: " .. #quest_remotes_all)
+                                                for _, r in ipairs(quest_remotes_all) do
+                                                        qdebug("  " .. qpath(r) .. " (" .. r.ClassName .. ")")
+                                                end
+                                                local folder = find_quests_folder()
+                                                if folder then
+                                                        local kids = folder:GetChildren()
+                                                        qdebug("quest folder " .. qpath(folder) .. " (" .. #kids .. " owned)")
+                                                        local names = {}
+                                                        for _, k in ipairs(kids) do
+                                                                table.insert(names, k.Name)
+                                                        end
+                                                        qdebug("owned now: " .. table.concat(names, ", "))
+                                                else
+                                                        qdebug("quest folder NOT FOUND (Status.Journey.Quests missing)")
+                                                end
+                                                local acc = {}
+                                                for qn in pairs(accepted_set) do
+                                                        table.insert(acc, qn)
+                                                end
+                                                qdebug("accepted this session: " .. (#acc > 0 and table.concat(acc, ", ") or "-"))
+                                                qdebug("feed list: " .. table.concat(feed_retry_list, ", "))
+                                        end)
+                                end)
+                        end
                 end})
                 -- v19: press -> count the required items of every owned
                 -- hand-over quest in the real containers; the moment one

@@ -1,4 +1,34 @@
--- moneyblox | v23.40 (round 15, this build, per request):
+-- moneyblox | v23.41 (round 16, this build, per request):
+--   * FIX the 1-5s freezes ("มีบางช่วงค้าง 1-5 วิ"): the v23.40 feed-payload
+--     harvester walked EVERY quest remote push on the MAIN thread
+--     (OnClientEvent) with no size limit - a weekly-feed sync payload with
+--     thousands of nodes froze the whole game for seconds. the walk is now
+--     budgeted (max 400 nodes + 10ms of CPU per payload, max 1 harvest per
+--     remote per 0.5s) and the one-time bounded ReplicatedStorage scan
+--     yields every 512 instances so it can never hold a whole frame.
+--   * "Quest debug" is now "Quest check" (same flag "quest_debug", old
+--     configs keep working): it answers ONE question - which of the CURRENT
+--     picture quests did the server NOT give us (which quest fell through)?
+--     the reference list is the user's quest-feed screenshots: [Mihkel]
+--     Crazy Handful of Nothin' / Business Plan / Investment Opportunity /
+--     4 Days in / Exponential Growth pt.1-2 / Warlord / Chocolate Thief
+--     pt.2, [Tarmo] East Breakthrough / Expanding pt.2 / Leaking Tunnels
+--     pt.2, [Blaze] Pizza sin Nombre. when the toggle is turned on, when
+--     "Auto accept quest" is enabled and after every accept sweep it prints
+--     to F9: HELD (object replicated, with the real key) / MISSING (nothing
+--     under any known spelling) per quest with the NPC name, plus the raw
+--     quest-folder names - the folder holds the server's REAL key
+--     spellings, so a wrong key guess shows up immediately.
+--   * FIX Mihkel quests falling through: the WHOLE current picture (12
+--     keys) now rotates through the paced feed-retry loop every 15s (was
+--     only the first four) and is swept FIRST on every enable / turn-in
+--     re-scan - every not-owned picture quest gets repeated Activate
+--     attempts instead of a single probe per enable.
+--   * nothing else was touched: aimbot / silent aim / ESP / loot / movement
+--     / vehicle NPCs / the Complete + HandOver machinery keep their exact
+--     previous behaviour and timing. the GetConfig "_build" tag is bumped
+--     to "moneyblox v23.41".
+-- moneyblox | v23.40 (round 15, per request):
 --   * FIX "auto รับเควสไม่ทำงาน พอเปิดแล้วไม่รับเควสให้" (auto accept quest
 --     still does nothing when switched on). THE ROOT CAUSE this time was a
 --     plain Lua scoping bug introduced by the v23.38 rework itself: the
@@ -3577,7 +3607,7 @@ local Library, Utility = LPH_JIT(function()
                         end
                 end
                 Library.LastSaveSkipped = skipped
-                Config["_build"] = "moneyblox v23.40"
+                Config["_build"] = "moneyblox v23.41"
                 return HttpService:JSONEncode(Config)
         end
 
@@ -14505,6 +14535,43 @@ do
                         end
                 end
 
+                -- v23.41: the CURRENT weekly picture (the user's quest-feed
+                -- screenshots) as the single reference list for "Quest check"
+                -- and for accept priority: which NPC gives which quest, with
+                -- every key spelling the game might use. the CamelCase
+                -- "Pt1/Pt2" pattern comes from the packet-proven keys
+                -- (OccupationForcesPt2, ChocolateThiefPt2); lowercase-particle
+                -- variants ("4Daysin", "PizzasinNombre", "CrazyHandfulofNothin")
+                -- stay as alternates because the display text keeps them
+                -- lowercase and the server may match either spelling.
+                local known_quest_book = {
+                        { npc = "Mihkel", display = "Crazy Handful of Nothin'", keys = { "CrazyHandfulOfNothin", "CrazyHandfulofNothin", "CrazyHandfulofNothin'", "CrazyHandfulOfNothin'" } },
+                        { npc = "Mihkel", display = "Business Plan", keys = { "BusinessPlan" } },
+                        { npc = "Mihkel", display = "Investment Opportunity", keys = { "InvestmentOpportunity" } },
+                        { npc = "Mihkel", display = "4 Days in", keys = { "4DaysIn", "4Daysin" } },
+                        { npc = "Mihkel", display = "Exponential Growth pt. 1", keys = { "ExponentialGrowthPt1" } },
+                        { npc = "Mihkel", display = "Exponential Growth pt. 2", keys = { "ExponentialGrowthPt2" } },
+                        { npc = "Mihkel", display = "Warlord", keys = { "Warlord" } },
+                        { npc = "Mihkel", display = "Chocolate Thief pt. 2", keys = { "ChocolateThiefPt2" } },
+                        { npc = "Tarmo", display = "East Breakthrough", keys = { "EastBreakthrough" } },
+                        { npc = "Tarmo", display = "Expanding pt. 2", keys = { "ExpandingPt2" } },
+                        { npc = "Tarmo", display = "Leaking Tunnels pt. 2", keys = { "LeakingTunnelsPt2" } },
+                        { npc = "Blaze", display = "Pizza sin Nombre", keys = { "PizzaSinNombre", "PizzasinNombre" } }
+                }
+                -- the same picture as a flat, priority-ordered key list: the
+                -- sweep takes these FIRST and the paced retry loop rotates
+                -- through ALL of them (not just the first four) every cycle
+                local picture_keys = {
+                        "EastBreakthrough", "BusinessPlan", "Warlord", "ChocolateThiefPt2",
+                        "InvestmentOpportunity", "4DaysIn", "ExponentialGrowthPt1",
+                        "ExponentialGrowthPt2", "ExpandingPt2", "LeakingTunnelsPt2",
+                        "PizzaSinNombre", "CrazyHandfulOfNothin"
+                }
+                local picture_key_set = {}
+                for _, pk in ipairs(picture_keys) do
+                        picture_key_set[pk] = true
+                end
+
                 local function mark_confirmed(quest_name)
                         if not quest_name or confirmed_set[quest_name] then
                                 return false
@@ -14557,6 +14624,7 @@ do
                 local quest_remotes_all = {}
                 local quest_event_hooked = {}
                 local quest_evt_connected = {}
+                local quest_evt_last_fire = {}
                 local hook_quest_events -- forward-declared; assigned after the candidate pool exists below
                 local function collect_quest_named_remote(r)
                         if r and not quest_event_hooked[r] then
@@ -14572,6 +14640,11 @@ do
                                         local pair = table.remove(stack)
                                         local node, depth = pair[1], pair[2]
                                         visited = visited + 1
+                                        if visited % 512 == 0 then
+                                                -- v23.41: yield so the bounded scan never holds the main
+                                                -- thread for a whole frame (anti-freeze)
+                                                task.wait()
+                                        end
                                         for _, c in ipairs(node:GetChildren()) do
                                                 if c:IsA("RemoteFunction") or c:IsA("RemoteEvent") then
                                                         if string.find(string.lower(c.Name), "quest", 1, true) then
@@ -15380,11 +15453,28 @@ do
                                         quest_evt_connected[r] = true
                                         pcall(function()
                                                 r.OnClientEvent:Connect(function(...)
+                                                        -- v23.41: frame-freeze guard. this harvest walks the payload on the
+                                                        -- MAIN thread (OnClientEvent) - a weekly-feed sync payload can carry
+                                                        -- thousands of nodes and the v23.40 walk had no budget, so the game
+                                                        -- froze 1-5s on every big push. now: max 1 harvest per remote per
+                                                        -- 0.5s, then max 400 nodes and 10ms of CPU per payload.
+                                                        local now_h = os.clock()
+                                                        local last_h = quest_evt_last_fire[r]
+                                                        if last_h and now_h - last_h < 0.5 then
+                                                                return
+                                                        end
+                                                        quest_evt_last_fire[r] = now_h
                                                         local payload_list = { ... }
                                                         local new_keys = 0
+                                                        local t0 = os.clock()
+                                                        local nodes = 0
                                                         pcall(function()
                                                                 local function deep(value, depth)
-                                                                        if new_keys >= 15 or depth <= 0 or (type(value) ~= "table" and type(value) ~= "string") then
+                                                                        if new_keys >= 15 or depth <= 0 or nodes >= 400 or (type(value) ~= "table" and type(value) ~= "string") then
+                                                                                return
+                                                                        end
+                                                                        nodes = nodes + 1
+                                                                        if nodes % 64 == 0 and os.clock() - t0 > 0.01 then
                                                                                 return
                                                                         end
                                                                         if type(value) == "string" then
@@ -15400,7 +15490,7 @@ do
                                                                         end
                                                                         for _, v in pairs(value) do
                                                                                 deep(v, depth - 1)
-                                                                                if new_keys >= 15 then
+                                                                                if new_keys >= 15 or nodes >= 400 then
                                                                                         return
                                                                                 end
                                                                         end
@@ -15476,9 +15566,12 @@ do
                 -- 'feed_owned')") and accepted nothing at all. defined above the
                 -- sweep, every caller sees the real local again.
                 local FEED_RETRY_PAUSE = 15
-                local feed_retry_list = {
-                        "EastBreakthrough", "BusinessPlan", "Warlord", "ChocolateThiefPt2"
-                }
+                -- v23.41: the WHOLE current picture rotates through the paced retry
+                -- (was only the first four): every picture quest we do not own gets
+                -- one paced Activate attempt every FEED_RETRY_PAUSE seconds while
+                -- "Auto accept quest" is on - Mihkel's quests keep getting shots
+                -- instead of a single probe per enable
+                local feed_retry_list = picture_keys
                 local function feed_owned(qname)
                         local obj, state = quest_state(qname)
                         if not obj then
@@ -15488,6 +15581,51 @@ do
                                 return true
                         end
                         return false
+                end
+
+                -- ===== v23.41 "Quest check" (replaces the v23.40 "Quest debug" dump)
+                -- ===== answers ONE question: which of the current picture quests
+                -- did the server NOT give us (which one fell through)? HELD = the
+                -- quest object is replicated for us right now under one of the known
+                -- key spellings; MISSING = no object under any spelling, so the
+                -- accept machinery never landed it (locked / wrong key / rejected).
+                -- the raw quest-folder names are printed too: the folder holds the
+                -- server's REAL key spellings, so a wrong guess shows up immediately.
+                -- F9 only, and only while the "Quest check" toggle is on (the v14
+                -- no-noise rule). defined BEFORE the sweep so the sweep's end hook
+                -- and the auto-accept toggle see the local (never a nil global).
+                local function run_quest_check(context)
+                        local folder = find_quests_folder()
+                        local folder_names, folder_set = {}, {}
+                        if folder then
+                                for _, k in ipairs(folder:GetChildren()) do
+                                        if k and k.Name and k.Name ~= "" then
+                                                table.insert(folder_names, k.Name)
+                                                folder_set[k.Name] = true
+                                        end
+                                end
+                        end
+                        local held, missing = {}, {}
+                        for _, entry in ipairs(known_quest_book) do
+                                local owned_key = nil
+                                for _, key in ipairs(entry.keys) do
+                                        if folder_set[key] or get_quest_object(key) or accepted_set[key] then
+                                                owned_key = key
+                                                break
+                                        end
+                                end
+                                local tag = "[" .. entry.npc .. "] " .. entry.display
+                                if owned_key then
+                                        table.insert(held, tag .. " (" .. owned_key .. ")")
+                                else
+                                        table.insert(missing, tag .. " (" .. table.concat(entry.keys, "/") .. ")")
+                                end
+                        end
+                        qdebug("=== quest check (" .. tostring(context) .. ") ===")
+                        qdebug("quest folder (" .. #folder_names .. "): " .. (#folder_names > 0 and table.concat(folder_names, ", ") or "NOT FOUND - Status.Journey.Quests missing"))
+                        qdebug("HELD " .. #held .. "/" .. #known_quest_book .. ": " .. (#held > 0 and table.concat(held, "  |  ") or "-"))
+                        qdebug("MISSING " .. #missing .. "/" .. #known_quest_book .. ": " .. (#missing > 0 and table.concat(missing, "  |  ") or "-"))
+                        qdebug("=== end quest check ===")
                 end
 
                 -- ===== v16 ONE-TIME ACCEPT SWEEP (no accept loop) =====
@@ -15520,7 +15658,7 @@ do
                                         -- 1) every confirmed quest: accept the ones we do not own yet
                                         -- v23.38: the 4 picture quests go FIRST
                                         local ordered_names, seen_names = {}, {}
-                                        for _, fq in ipairs({ "EastBreakthrough", "BusinessPlan", "Warlord", "ChocolateThiefPt2" }) do
+                                        for _, fq in ipairs(picture_keys) do
                                                 seen_names[fq] = true
                                                 table.insert(ordered_names, fq)
                                         end
@@ -15537,7 +15675,7 @@ do
                                                 -- logs and moves on instead of aborting the whole sweep
                                                 -- (that is exactly how the v23.38 feed_owned crash ate it)
                                                 pcall(function()
-                                                        local feed_q = (quest_name == "EastBreakthrough" or quest_name == "BusinessPlan" or quest_name == "Warlord" or quest_name == "ChocolateThiefPt2")
+                                                        local feed_q = picture_key_set[quest_name] == true
                                                         local owned_now
                                                         if feed_q then
                                                                 owned_now = feed_owned(quest_name)
@@ -15594,6 +15732,13 @@ do
                                                 end)
                                         end
                                         qdebug("sweep end (gen " .. mygen .. ")")
+                                        -- v23.41: with "Quest check" on, report once the sweep settles -
+                                        -- which picture quests are HELD and which are still MISSING
+                                        task.delay(6, function()
+                                                if quest_debug and auto_accept and not quest_unloaded then
+                                                        pcall(run_quest_check, "after sweep gen " .. mygen)
+                                                end
+                                        end)
                                 end)
                         end)
                 end
@@ -15936,6 +16081,14 @@ do
                                         end
                                         if quest_remote and auto_accept and not quest_unloaded then
                                                 run_initial_accept_sweep()
+                                                -- v23.41: check-on-enable - with Quest check on, an immediate
+                                                -- snapshot fires next to the sweep; the sweep reports again
+                                                -- once it settles (see the sweep end hook below)
+                                                if quest_debug then
+                                                        task.spawn(function()
+                                                                pcall(run_quest_check, "auto accept enabled")
+                                                        end)
+                                                end
                                         end
                                 end)
                         end
@@ -15948,35 +16101,14 @@ do
                 -- line per accept attempt / feed payload; OFF keeps the console
                 -- fully silent (the v14 no-noise rule). new flag quest_debug -
                 -- configs saved by older builds simply ignore it.
-                ui.sections.quest_main:Toggle({Name = "Quest debug", Value = false, Flag = "quest_debug", Callback = function(bool)
+                ui.sections.quest_main:Toggle({Name = "Quest check", Value = false, Flag = "quest_debug", Callback = function(bool)
                         quest_debug = bool
                         if bool then
+                                -- v23.41: the old one-shot debug dump is gone - turning the toggle
+                                -- on now prints the missing-quests audit instead (same flag, so
+                                -- configs saved by older builds keep working)
                                 task.spawn(function()
-                                        pcall(function()
-                                                qdebug("debug ON; QuestUpdate=" .. qpath(quest_remote) .. ", Equip=" .. tostring(equip_remote ~= nil))
-                                                qdebug("quest-named remotes known: " .. #quest_remotes_all)
-                                                for _, r in ipairs(quest_remotes_all) do
-                                                        qdebug("  " .. qpath(r) .. " (" .. r.ClassName .. ")")
-                                                end
-                                                local folder = find_quests_folder()
-                                                if folder then
-                                                        local kids = folder:GetChildren()
-                                                        qdebug("quest folder " .. qpath(folder) .. " (" .. #kids .. " owned)")
-                                                        local names = {}
-                                                        for _, k in ipairs(kids) do
-                                                                table.insert(names, k.Name)
-                                                        end
-                                                        qdebug("owned now: " .. table.concat(names, ", "))
-                                                else
-                                                        qdebug("quest folder NOT FOUND (Status.Journey.Quests missing)")
-                                                end
-                                                local acc = {}
-                                                for qn in pairs(accepted_set) do
-                                                        table.insert(acc, qn)
-                                                end
-                                                qdebug("accepted this session: " .. (#acc > 0 and table.concat(acc, ", ") or "-"))
-                                                qdebug("feed list: " .. table.concat(feed_retry_list, ", "))
-                                        end)
+                                        pcall(run_quest_check, "toggle ON")
                                 end)
                         end
                 end})

@@ -687,6 +687,19 @@ local Fonts, Images = LPH_JIT(function()
                 end
 
                 function Fonts.Get(font)
+                        -- fontfix: fall back to a built-in Roblox font when
+                        -- custom font loading fails (missing writefile /
+                        -- getcustomasset / base64_decode support)
+                        if Fonts.Data[font] then
+                                return Fonts.Data[font]
+                        end
+
+                        local ok, fallback = pcall(Font.new, "rbxasset://fonts/families/SourceSansPro.json")
+                        if ok then
+                                Fonts.Data[font] = fallback
+                                return fallback
+                        end
+
                         return Fonts.Data[font]
                 end
 

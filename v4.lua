@@ -1,3 +1,72 @@
+-- v24.5 (per request): new top-level INVENTORY tab holds the whole INVENTORY subtab (moved out of Visuals).
+-- v24.5 (per request): removed Yuki, Jumphack (+height), Speedhack auto speed (+offset), Ignore water, Moderator detector (+volume);
+--   Anti-aim "Enabled" (underground) renamed "Underground"; checker toasts (Moderator checker / 0-0 stat) enlarged;
+--   Watermark is draggable and sits below the top-left notifications (e.g. "Show current Reports") until dragged.
+-- v24.5 (per request): Avatar changer removed; AntiMine then Auto refill mag now sit above Gun changer.
+-- v24.5 (per request): removed TP kill, Silent force-hit, INVENTORY Enable Dragging / Background / Border / Accent / Glow / Glow Intensity;
+--   Speedhack speed max 21.2; INVENTORY Icon Scale fixed at 0.65 (no ui); INVENTORY viewer lists guns first.
+-- v24.5 (per request): Visuals > Misc subtab moved to Misc, next to Anti-aim (Anti-aim untouched).
+--   removed: No melee cooldown, Melee reach, Knife skin debug, Raid info. Knife scale has no ui
+--   (runs in the background at 1.0x). added: Remove animations (Misc > Anti-aim > Animation).
+--   (Force render all players was added and then removed again per request.)
+-- moneyblox | v24.4 (this build, per request - ported from the second script):
+--   * the old moneyblox "Inventory viewer" (text window + [Attachments] icon
+--     grid on the Combat > Misc > Effects/Logs section) is REPLACED by the
+--     second script's Visuals > "INVENTORY" subtab, exactly like the picture:
+--     left column = the "INVENTORY" section (Inventory Checker + on/off
+--     keybind, Show Full Inventory, Show Inventory Value, Inventory Check
+--     Corpse, Enable Dragging, Show fov Inventory + Circle Size, Icon Scale,
+--     the Appearance group with Custom Colors / Background / Border / Accent /
+--     Glow + Glow Intensity) and the hidden-position "Inventory viewer"
+--     section (the [Attachments] icon grid, old inventory_viewer_* flags),
+--     right column = the "ITEM FINDER" section. the draggable "INVENTORY
+--     VIEWER" icon-card window shows the silent-aim target first, else the
+--     nearest player inside the fixed screen-center zone, else corpses with
+--     "Inventory Check Corpse" - the pin.reta EliteInventory port.
+--   * the old "Item Finder" (Item watchlist: toast cards + Watch scan rate,
+--     item_watchlist_* flags) is REMOVED. in its place the second script's
+--     "ITEM FINDER" now handles item searching: "Items to find" multi-select
+--     + type-to-filter "Search item" box + "Enable Item Finder" draggable
+--     results panel listing "<player> - <item>" (2s rescan). old configs
+--     carrying item_watchlist_* entries simply ignore them (LoadConfig keys
+--     by flag name).
+--   * the "Skins" category is GONE: the tab, both subtabs (Skin Changer /
+--     Weapon Editor), the four sections, the whole skin browser / weapon
+--     editor logic and cheat.dressSkin removed with it. flags skins_* /
+--     weapon_edits are simply ignored by LoadConfig (saved configs stay safe).
+--   * "Knife skin" is now the second script's v23.18 swapper (it did not exist
+--     in this build before): Misc > Misc > Local gets the "Knife skin" dropdown
+--     (melee entries from ItemsList + the pin.reta fallback list), "Knife
+--     scale" (0.5x-3x) and "Knife skin debug". native melee swap (re-points the
+--     melee ObjectValues in the local inventory) + the 0.2s viewmodel pass
+--     hides the default knife and welds the picked ItemsListModels model,
+--     scaled; switching back to "None" / respawning / unloading restores
+--     everything. flags knife_skin / knife_scale / knife_debug save normally.
+--   * "Auto refill mag" is REBUILT on the second script's v23.30 engine: the
+--     old loop only topped up ONE magazine of the CURRENTLY EQUIPPED weapon
+--     with a hardcoded 30-round fallback; the new engine scans the WHOLE
+--     replicated Inventory every 0.5s, finds every magazine and moves the
+--     first compatible ammo stack into every mag below its real max through
+--     the InventoryMove remote (the original's compatible-ammo resolution +
+--     remote call shape). same toggle ("Misc > Misc > Local"), same
+--     auto_refill_mag flag - configs keep working. the loop runs through
+--     cheat.utility.new_heartbeat so Unload stops it.
+--   * the quest machinery (Misc > Quest) is REPLACED with the second script's
+--     v23.41 build: Auto accept quest / Auto complete quest / Deliver now keep
+--     their flags (quest_auto_accept / quest_auto_complete) and a new "Quest
+--     check" toggle (quest_debug) is added. fixes carried over: the accept
+--     sweep runs per-quest pcalls and can never die wholesale, the QuestUpdate
+--     remote resolver re-checks every 15s instead of giving up after 30s, the
+--     12-key weekly picture rotates through the paced feed-retry loop every
+--     15s and is swept first, feed payloads are harvested with a budget (max
+--     400 nodes + 10ms per payload - no more 1-5s freezes) and "Quest check"
+--     answers which of the current picture quests the server did NOT give.
+--   * config safe: every removed flag entry (skins_*, weapon_edits,
+--     item_watchlist*, old inventory_viewer_* where superseded by the
+--     inventoryviewer_* set) is simply ignored by LoadConfig; every new flag
+--     (inventoryviewer_*, inv_*, knife_*, quest_debug) saves / restores with
+--     configs. nothing else was touched: aimbot / silent aim / ESP / loot /
+--     movement / vehicle NPCs keep their exact previous behaviour and timing.
 -- moneyblox | attachment viewer ported from the inventory-viewer build: gun mods render as item icon grids (pulled from the game's ItemsList) - icon size + position adjustable via the "Att. icon size" / "Att. size" / "Att. X" / "Att. Y" sliders
 -- moneyblox | functions trimmed + Unload + Linoria UI (Ardour style ui from violin-suzutsuki/LinoriaLib)
 -- v24.3 (layout + the underground auto-enable, per request - matches the original's menu):
@@ -1341,7 +1410,7 @@ local Library, Utility = LPH_JIT(function()
                 BackgroundTransparency = 1,
                 Parent = ScreenGuiPopups,
         })
-        Utility.New("UIListLayout", {
+        Library.NotificationLayout = Utility.New("UIListLayout", {
                 Padding = UDim.new(0, 0),
                 SortOrder = Enum.SortOrder.LayoutOrder,
                 Parent = NotificationHolder
@@ -1438,13 +1507,50 @@ local Library, Utility = LPH_JIT(function()
                 }
                 local holder = Utility.New("Frame", {
                         Name = "watermark",
-                        Position = UDim2.new(0, 5, 0, 60),
+                        Position = UDim2.new(0, 0, 0, 60),
                         BorderColor3 = Color3.fromRGB(0, 0, 0),
                         BorderSizePixel = 0,
                         AutomaticSize = Enum.AutomaticSize.XY,
+                        Active = true,
                         BackgroundColor3 = Color3.fromRGB(42, 153, 255),
                         Parent = ScreenGuiPopups,
                 }, { BackgroundColor3 = "accent" })
+                -- draggable: hold left mouse (or touch) on the watermark and move it. until it has been
+                -- dragged it follows the bottom of the top-left notification stack (so it sits below
+                -- e.g. the "Show current Reports" notification instead of overlapping it)
+                local wm_dragged = false
+                do
+                        local UserInputService = game:GetService("UserInputService")
+                        local dragging, drag_start, start_pos = false, nil, nil
+                        Utility.Signal(holder.InputBegan:Connect(function(input)
+                                if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                                        dragging = true
+                                        drag_start = input.Position
+                                        start_pos = holder.Position
+                                        wm_dragged = true
+                                end
+                        end))
+                        Utility.Signal(UserInputService.InputChanged:Connect(function(input)
+                                if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+                                        local d = input.Position - drag_start
+                                        holder.Position = UDim2.new(0, start_pos.X.Offset + d.X, 0, start_pos.Y.Offset + d.Y)
+                                end
+                        end))
+                        Utility.Signal(UserInputService.InputEnded:Connect(function(input)
+                                if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                                        dragging = false
+                                end
+                        end))
+                        Utility.Signal(RunService.RenderStepped:Connect(function()
+                                if wm_dragged then return end
+                                local layout = Library.NotificationLayout
+                                local h = layout and layout.AbsoluteContentSize.Y or 0
+                                local y = 60 + h + (h > 0 and 4 or 0)
+                                if holder.Position.Y.Offset ~= y then
+                                        holder.Position = UDim2.new(0, 0, 0, y)
+                                end
+                        end))
+                end
                 local background = Utility.New("Frame", {
                         Name = "background",
                         Position = UDim2.new(0, 1, 0, 1),
@@ -4052,7 +4158,6 @@ LPH_NO_VIRTUALIZE(function()
                         if (dist_check) and (humanoid_distance > max_distance) then
                                 return plr:togglevis(false)
                         end
-
                         if (visible_check) and not cheat.is_pos_visible(camera_position, root.Position, character) then
                                 return plr:togglevis(false)
                         end
@@ -5100,8 +5205,8 @@ local ui = {
 ui.tabs = {
         combat = ui.window:Tab({name = "Combat", image = Images.Get("combat")}),
         visuals = ui.window:Tab({name = "Visuals", image = Images.Get("visuals")}),
-                skins = ui.window:Tab({name = "Skins", image = "rbxassetid://17415964540", size = 76}),
         misc = ui.window:Tab({name = "Misc", image = Images.Get("misc")}),
+        inventory = ui.window:Tab({name = "INVENTORY", image = Images.Get("combat")}),
         settings = ui.window:Tab({name = "Settings", image = Images.Get("config")})
 }
 ui.subtabs = {
@@ -5110,13 +5215,11 @@ ui.subtabs = {
         visuals_esp = ui.tabs.visuals:SubTab({Name = "Player ESP"}),
         visuals_esp_misc = ui.tabs.visuals:SubTab({Name = "Misc ESP"}),
         visuals_lighting = ui.tabs.visuals:SubTab({Name = "Lighting"}),
-        visuals_misc = ui.tabs.visuals:SubTab({Name = "Misc"}),
         misc_main = ui.tabs.misc:SubTab({Name = "Main"}),
         misc_antiaim = ui.tabs.misc:SubTab({Name = "Anti-aim"}),
+        visuals_misc = ui.tabs.misc:SubTab({Name = "Misc"}),
         misc_quest = ui.tabs.misc:SubTab({Name = "Quest"}),
         settings_main = ui.tabs.settings:SubTab({Name = "Main"}),
-        skins_changer = ui.tabs.skins:SubTab({Name = "Skin Changer"}),
-        skins_weapon = ui.tabs.skins:SubTab({Name = "Weapon Editor"}),
         settings_theme = ui.tabs.settings:SubTab({Name = "Themeing"})
 }
 ui.sections = {
@@ -5155,17 +5258,12 @@ ui.sections = {
         theme_config = ui.subtabs.settings_theme:Section({Name = "Config", Side = "Left"}),
         theme_colors = ui.subtabs.settings_theme:Section({Name = "Colors", Side = "Right"}),
 
-        skins_browser = ui.subtabs.skins_changer:Section({Name = "Weapons", Side = "Left"}),
-        skins_actions = ui.subtabs.skins_changer:Section({Name = "Skins", Side = "Right"}),
-        weapon_mods = ui.subtabs.skins_weapon:Section({Name = "Attachments", Side = "Left"}),
-        weapon_list = ui.subtabs.skins_weapon:Section({Name = "Weapons", Side = "Right"})
 }
 
 
 do
         -- initialize every tab's default subtab first ...
         ui.subtabs.visuals_esp.Set(true)
-        ui.subtabs.skins_changer.Set(true)
         ui.subtabs.misc_main.Set(true)
         ui.subtabs.settings_main.Set(true)
 
@@ -5496,10 +5594,6 @@ do
                         fov_size = int
                 end})
 
-                mscsec:Toggle({Name = "Silent force-hit", Value = false, Flag = "silent_forcehit", Callback = function(bool)
-                        silent_forcehit = bool
-                end})
-
 
                 local autoshoot_keybind; autoshoot_keybind = mscsec:Toggle({Name = "Silent auto-shoot", Value = false, Flag = "aimbot_autoshoot", Callback = function(bool)
                         autoshoot = bool
@@ -5609,46 +5703,9 @@ do
                         if tpkill_track_toggle then tpkill_track_toggle.State(vis) end
                 end
                 local tpkill_armed = false
-                tpkill_toggle = mscsec:Toggle({Name = "TP kill", Value = false, Flag = "tpkill", Callback = function(bool)
-                        tpkill_armed = bool
-                        tpkill_set(bool)
-                        tpkill_refresh()
-                        if not tpkill_on and tpkill_keybind then tpkill_keybind.Set(false, true) end
-                end})
-                local tpkill_keybind; tpkill_keybind = tpkill_toggle:Keybind({Name = "TP kill", Mode = "Toggle", Modes = {"Hold", "Toggle"}, Value = false, Flag = "tpkill_key", Link = "tpkill", Callback = function(bool)
-                        if tpkill_armed then
-                                tpkill_set(bool)
-                                tpkill_refresh()
-                        end
-                        tpkill_keybind.Set(false, true)
-                end})
-                tpkill_height_slider = mscsec:Slider({Name = "TP kill height", Min = 5, Max = 300, Float = 1, Value = 200, Flag = "tpkill_height", Callback = function(int)
-                        tpkill_height = int
-                        if tpkill_on and tpkill_target and tpkill_target.Parent then
-                                local char = LocalPlayer.Character
-                                local hrp = char and _FindFirstChild(char, "HumanoidRootPart")
-                                if hrp then
-                                        hrp.CFrame = _CFramenew(tpkill_target.Position + _Vector3new(0, tpkill_height, 0)) * (hrp.CFrame - hrp.CFrame.Position)
-                                end
-                        end
-                end})
-                tpkill_height_slider.State(false)
-                tpkill_uptime_slider = mscsec:Slider({Name = "TP kill uptime", Min = 0.5, Max = 15, Float = 0.1, Value = 3, Flag = "tpkill_uptime", Suffix = "", Callback = function(int)
-                        tpkill_uptime = int
-                end})
-                tpkill_uptime_slider.State(false)
-                tpkill_cd_slider = mscsec:Slider({Name = "TP kill cooldown", Min = 0, Max = 30, Float = 1, Value = 6, Flag = "tpkill_cooldown", Suffix = "", Callback = function(int)
-                        tpkill_cooldown = int
-                end})
-                tpkill_cd_slider.State(false)
-                tpkill_face_toggle = mscsec:Toggle({Name = "TP kill face target", Value = false, Flag = "tpkill_face", Callback = function(bool)
-                        tpkill_face = bool
-                end})
-                tpkill_face_toggle.State(false)
-                tpkill_track_toggle = mscsec:Toggle({Name = "TP kill track target", Value = false, Flag = "tpkill_track", Callback = function(bool)
-                        tpkill_track = bool
-                end})
-                tpkill_track_toggle.State(false)
+                -- TP kill ui removed (per request): inert stubs keep the runtime code below valid
+                tpkill_toggle = {Set = function() end}
+                local tpkill_keybind = {Set = function() end}
                 cheat.utility.new_renderstepped(function()
                         if not tpkill_on then return end
                         local char = LocalPlayer.Character
@@ -6230,562 +6287,6 @@ do
                 -- still mouse-draggable for temporary moves.
 
 
-                do
-                        local inventory_holder = Instance.new("Frame")
-                        inventory_holder.Parent = game:GetService("CoreGui").RobloxGui
-                        inventory_holder.BackgroundTransparency = 1
-                        inventory_holder.BorderSizePixel = 0
-                        inventory_holder.Position = UDim2.new(0, -GuiInset.X, 0, -GuiInset.Y)
-                        inventory_holder.ZIndex = 2
-
-                        local default_font = Fonts.Get("SmallestPixel7")
-
-                        local inventory_text = Instance.new("TextLabel")
-                        inventory_text.Parent = inventory_holder
-                        inventory_text.AnchorPoint = Vector2.new(0, 0)
-                        inventory_text.BackgroundTransparency = 1
-                        inventory_text.BorderSizePixel = 0
-                        inventory_text.Position = UDim2.new(0, 2, 0, 0)
-                        inventory_text.FontFace = default_font
-                        inventory_text.Text = ""
-                        inventory_text.RichText = true
-                        inventory_text.TextColor3 = Color3.new(1, 1, 1)
-                        inventory_text.TextSize = 9
-                        inventory_text.TextStrokeTransparency = 0
-                        inventory_text.TextXAlignment = Enum.TextXAlignment.Left
-                        inventory_text.TextYAlignment = Enum.TextYAlignment.Top
-                        local att_holder = Instance.new("Frame")
-                        att_holder.Parent = game:GetService("CoreGui").RobloxGui
-                        att_holder.BackgroundTransparency = 1
-                        att_holder.BorderSizePixel = 0
-                        -- attachment viewer lives in the left corner of the screen (adjustable below)
-                        att_holder.Position = UDim2.new(0, -GuiInset.X, 0.05, -GuiInset.Y)
-                        att_holder.ZIndex = 2
-                        att_holder.Visible = false
-                        
-                        local att_text = Instance.new("TextLabel")
-                        att_text.Parent = att_holder
-                        att_text.AnchorPoint = Vector2.new(0, 0)
-                        att_text.BackgroundTransparency = 1
-                        att_text.BorderSizePixel = 0
-                        att_text.Position = UDim2.new(0, 2, 0, 0)
-                        att_text.FontFace = default_font
-                        att_text.Text = ""
-                        att_text.RichText = true
-                        att_text.TextColor3 = Color3.new(1, 1, 1)
-                        att_text.TextSize = 9
-                        att_text.TextStrokeTransparency = 0
-                        att_text.TextXAlignment = Enum.TextXAlignment.Left
-                        att_text.TextYAlignment = Enum.TextYAlignment.Top
-
-                        -- attachment viewer state: attachment names are shown as item icons
-                        -- (icons come from the game's ItemsList, same source the skins tab uses)
-                        local att_row_labels = {}
-                        local att_icon_cache = {}
-                        local att_last_sig = ""
-                        local att_last_data = nil
-                        local att_icon_size, ATT_PAD, ATT_PER_ROW = 26, 2, 8 -- cell size follows the "Att. icon size" slider
-                        local att_refresh -- defined further down, needs flare_name in scope
-
-                        -- resolves an attachment name to its icon url, cached per name
-                        local function attachment_icon(att_name)
-                                local cached = att_icon_cache[att_name]
-                                if cached ~= nil then return cached end
-                                local found = ""
-                                pcall(function()
-                                        local list = game:GetService("ReplicatedStorage"):FindFirstChild("ItemsList")
-                                        if not list then return end
-                                        local function icon_of(entry)
-                                                if not entry then return nil end
-                                                local props = entry:FindFirstChild("ItemProperties")
-                                                if props then
-                                                        local attr = props:GetAttribute("ItemIcon") or props:GetAttribute("Icon")
-                                                        if type(attr) == "string" and attr:find("://", 1, true) then return attr end
-                                                        local icon = props:FindFirstChild("ItemIcon")
-                                                        if icon and icon:IsA("ImageLabel") and icon.Image ~= "" then return icon.Image end
-                                                end
-                                                local deep = entry:FindFirstChild("ItemIcon", true)
-                                                if deep and deep:IsA("ImageLabel") and deep.Image ~= "" then return deep.Image end
-                                                return nil
-                                        end
-                                        local img = icon_of(list:FindFirstChild(att_name))
-                                        if not img then
-                                                local base = tostring(att_name):gsub("_unlocked$", ""):gsub("_T%d+$", "")
-                                                if base ~= att_name then
-                                                        img = icon_of(list:FindFirstChild(base))
-                                                end
-                                        end
-                                        if not img then
-                                                for _, entry in list:GetChildren() do
-                                                        if string.find(entry.Name, att_name, 1, true) or string.find(att_name, entry.Name, 1, true) then
-                                                                img = icon_of(entry)
-                                                                if img then break end
-                                                        end
-                                                end
-                                        end
-                                        if type(img) == "string" and img ~= "" then found = img end
-                                end)
-                                att_icon_cache[att_name] = found
-                                return found
-                        end
-
-
-                        local inv_bg_picker, inv_font_dropdown, inv_size_slider, inv_x_slider, inv_y_slider = nil, nil, nil, nil, nil
-                        local inv_att_size_slider, inv_att_x_slider, inv_att_y_slider, inv_att_icon_size_slider = nil, nil, nil, nil
-                        local inv_toggle = effsec:Toggle({Name = "Inventory viewer", Value = false, Flag = "inventory_viewer", Callback = function(bool)
-                                inventory_holder.Visible = bool
-                                att_holder.Visible = bool
-                                local vis = bool and true or false
-                                if inv_bg_picker then inv_bg_picker.State(vis) end
-                                if inv_font_dropdown then inv_font_dropdown.State(vis) end
-                                if inv_size_slider then inv_size_slider.State(vis) end
-                                if inv_x_slider then inv_x_slider.State(vis) end
-                                if inv_y_slider then inv_y_slider.State(vis) end
-                                if inv_att_size_slider then inv_att_size_slider.State(vis) end
-                                if inv_att_x_slider then inv_att_x_slider.State(vis) end
-                                if inv_att_y_slider then inv_att_y_slider.State(vis) end
-                                if inv_att_icon_size_slider then inv_att_icon_size_slider.State(vis) end
-                        end})
-                        inv_toggle:Colorpicker({Name = "Viewer color", Value = Color3.new(1, 1, 1), Usealpha = true, Flag = "inventory_viewer_color", Callback = function(color)
-                                inventory_text.TextColor3 = color.c
-                                att_text.TextColor3 = color.c
-                                inventory_text.TextTransparency = color.a
-                                att_text.TextTransparency = color.a
-                                if att_refresh then
-                                        att_last_sig = nil
-                                        att_refresh(att_last_data)
-                                end
-                        end})
-                        inv_bg_picker = effsec:Colorpicker({Name = "Background", Value = Color3.new(), Alpha = 0.7, Usealpha = true, Flag = "inventory_viewer_background", Callback = function(color)
-                                inventory_holder.BackgroundColor3 = color.c
-                                inventory_holder.BackgroundTransparency = color.a
-                                att_holder.BackgroundColor3 = color.c
-                                att_holder.BackgroundTransparency = color.a
-                        end})
-                        inv_bg_picker.State(false)
-                        inv_font_dropdown = effsec:Dropdown({Name = "Viewer font", Values = {
-                                "Tahoma",
-                                "TahomaXP",
-                                "Comfortaa",
-                                "Verdana",
-                                "SmallestPixel7",
-                                "Proggy",
-                        }, Value = {"SmallestPixel7"}, Flag = "inventory_viewer_font", Multi = false, Callback = function(str)
-                                        inventory_text.FontFace = Fonts.Get(str or "SmallestPixel7") or default_font
-                                        att_text.FontFace = Fonts.Get(str or "SmallestPixel7") or default_font
-                                if att_refresh then
-                                        att_last_sig = nil
-                                        att_refresh(att_last_data)
-                                end
-                                end})
-                        inv_font_dropdown.State(false)
-                        inv_size_slider = effsec:Slider({Name = "Viewer size", Min = 1, Max = 30, Float = 1, Value = 9, Flag = "inventory_viewer_size", Suffix = "", Callback = function(int)
-                                inventory_text.TextSize = int
-                        end})
-                        inv_size_slider.State(false)
-                        inv_x_slider = effsec:Slider({Name = "Viewer X", Min = 0, Max = 100, Float = 1, Value = 5, Flag = "inventory_viewer_x", Suffix = "", Callback = function(int)
-                                inventory_holder.Position = UDim2.new(int / 100, -GuiInset.X, inventory_holder.Position.Y.Scale, -GuiInset.Y)
-                        end})
-                        inv_x_slider.State(false)
-                        inv_y_slider = effsec:Slider({Name = "Viewer Y", Min = 0, Max = 100, Float = 1, Value = 5, Flag = "inventory_viewer_y", Suffix = "", Callback = function(int)
-                                inventory_holder.Position = UDim2.new(inventory_holder.Position.X.Scale, -GuiInset.X, int / 100, -GuiInset.Y)
-
-                        end})
-                        inv_y_slider.State(false)
-                        inv_att_size_slider = effsec:Slider({Name = "Att. size", Min = 1, Max = 30, Float = 1, Value = 9, Flag = "inventory_viewer_att_size", Suffix = "", Callback = function(int)
-                                att_text.TextSize = int
-                                if att_refresh then
-                                        att_last_sig = nil
-                                        att_refresh(att_last_data)
-                                end
-                        end})
-                        inv_att_size_slider.State(false)
-                        inv_att_icon_size_slider = effsec:Slider({Name = "Att. icon size", Min = 8, Max = 80, Float = 1, Value = 26, Flag = "inventory_viewer_att_icon_size", Suffix = "px", Callback = function(int)
-                                att_icon_size = int
-                                if att_refresh then
-                                        att_last_sig = nil
-                                        att_refresh(att_last_data)
-                                end
-                        end})
-                        inv_att_icon_size_slider.State(false)
-                        inv_att_x_slider = effsec:Slider({Name = "Att. X", Min = 0, Max = 100, Float = 1, Value = 0, Flag = "inventory_viewer_att_x", Suffix = "", Callback = function(int)
-                                att_holder.Position = UDim2.new(int / 100, -GuiInset.X, att_holder.Position.Y.Scale, -GuiInset.Y)
-                        end})
-                        inv_att_x_slider.State(false)
-                        inv_att_y_slider = effsec:Slider({Name = "Att. Y", Min = 0, Max = 100, Float = 1, Value = 5, Flag = "inventory_viewer_att_y", Suffix = "", Callback = function(int)
-                                att_holder.Position = UDim2.new(att_holder.Position.X.Scale, -GuiInset.X, int / 100, -GuiInset.Y)
-                        end})
-                        inv_att_y_slider.State(false)
-
-                        local player_list = cheat.player_list
-
-                        local function flare_name(item_name)
-                                if item_name == "FlareGun" then
-                                        return "<font color=\"rgb(255,60,60)\">FlareGun</font>"
-                                end
-                                return item_name
-                        end
-
-
-                        -- guns render bold + yellow in the inventory viewer (melee keeps its normal color)
-                        local function gun_name_label(item_name)
-                                return ("<b><font color=\"rgb(255,255,0)\">%*</font></b>"):format(flare_name(item_name))
-                        end
-                        local weapon_slots = {
-                                ItemBack1 = 1,
-                                ItemBack2 = 2,
-                                ItemHip1 = 3,
-                                Melee = 4
-                        }
-
-                        local armor_slots = {
-                                ClothingHeadware = 1,
-                                ClothingChestRig = 2,
-                                ClothingMask = 3,
-                                ClothingLegArmor = 4
-                        }
-
-                        -- clears and rebuilds the left-corner attachment viewer:
-                        -- one name row per modded gun, then its attachments as item icons
-                        local function att_clear_rows()
-                                for _, child in att_holder:GetChildren() do
-                                        if child.Name == "attRow" or child.Name == "attIconGrid" then
-                                                child:Destroy()
-                                        end
-                                end
-                                table.clear(att_row_labels)
-                        end
-
-                        function att_refresh(data)
-                                att_last_data = data
-                                local sig = ""
-                                if type(data) == "table" then
-                                        local parts = {}
-                                        for _, w in data do
-                                                parts[#parts + 1] = w.label .. ">" .. table.concat(w.attachments, ",")
-                                        end
-                                        sig = table.concat(parts, ";")
-                                end
-                                if sig == att_last_sig then return end
-                                att_last_sig = sig
-
-                                att_clear_rows()
-                                if type(data) ~= "table" or #data == 0 then
-                                        att_text.Text = ""
-                                        att_holder.Size = UDim2.new(0, 0, 0, 0)
-                                        return
-                                end
-
-                                att_text.Text = "[Attachments]"
-                                local header_w, header_h = att_text.TextBounds.X, att_text.TextBounds.Y
-                                if header_h <= 0 then header_h = att_text.TextSize + 2 end
-                                if header_w <= 0 then header_w = 80 end
-                                local max_w = header_w
-                                local y = att_text.Position.Y.Offset + header_h + 4
-
-                                for _, w in data do
-                                        local row = Instance.new("TextLabel")
-                                        row.Name = "attRow"
-                                        row.BackgroundTransparency = 1
-                                        row.BorderSizePixel = 0
-                                        row.Position = UDim2.new(0, 4, 0, y)
-                                        row.FontFace = att_text.FontFace
-                                        row.TextSize = att_text.TextSize
-                                        row.RichText = true
-                                        row.TextColor3 = att_text.TextColor3
-                                        row.TextTransparency = att_text.TextTransparency
-                                        row.TextStrokeTransparency = att_text.TextStrokeTransparency
-                                        row.TextXAlignment = Enum.TextXAlignment.Left
-                                        row.TextYAlignment = Enum.TextYAlignment.Top
-                                        row.Text = w.label
-                                        row.Parent = att_holder
-                                        att_row_labels[#att_row_labels + 1] = row
-                                        local row_h = row.TextBounds.Y
-                                        if row_h <= 0 then row_h = row.TextSize + 2 end
-                                        y = y + row_h + 3
-
-                                        local count = #w.attachments
-                                        if count > 0 then
-                                                local cols = math.min(count, ATT_PER_ROW)
-                                                local grid_rows = math.ceil(count / ATT_PER_ROW)
-                                                local gw = cols * att_icon_size + (cols - 1) * ATT_PAD
-                                                local gh = grid_rows * att_icon_size + (grid_rows - 1) * ATT_PAD
-                                                local grid = Instance.new("Frame")
-                                                grid.Name = "attIconGrid"
-                                                grid.BackgroundTransparency = 1
-                                                grid.BorderSizePixel = 0
-                                                grid.Position = UDim2.new(0, 10, 0, y)
-                                                grid.Size = UDim2.new(0, gw, 0, gh)
-                                                local grid_layout = Instance.new("UIGridLayout")
-                                                grid_layout.CellSize = UDim2.fromOffset(att_icon_size, att_icon_size)
-                                                grid_layout.CellPadding = UDim2.fromOffset(ATT_PAD, ATT_PAD)
-                                                grid_layout.SortOrder = Enum.SortOrder.LayoutOrder
-                                                grid_layout.Parent = grid
-                                                grid.Parent = att_holder
-                                                for idx, att_name in w.attachments do
-                                                        local icon_url = attachment_icon(att_name)
-                                                        local cell
-                                                        if icon_url ~= "" then
-                                                                cell = Instance.new("ImageLabel")
-                                                                cell.Image = icon_url
-                                                                cell.ScaleType = Enum.ScaleType.Fit
-                                                        else
-                                                                -- no icon found for this attachment: keep its name instead
-                                                                cell = Instance.new("TextLabel")
-                                                                cell.Text = flare_name(att_name)
-                                                                cell.FontFace = att_text.FontFace
-                                                                cell.TextSize = math.max(8, att_text.TextSize - 1)
-                                                                cell.RichText = true
-                                                                cell.TextColor3 = att_text.TextColor3
-                                                                cell.TextTransparency = att_text.TextTransparency
-                                                                cell.TextStrokeTransparency = att_text.TextStrokeTransparency
-                                                                cell.TextXAlignment = Enum.TextXAlignment.Center
-                                                                cell.TextYAlignment = Enum.TextYAlignment.Center
-                                                                cell.TextTruncate = Enum.TextTruncate.AtEnd
-                                                        end
-                                                        cell.Name = "attIcon"
-                                                        cell.LayoutOrder = idx
-                                                        cell.BackgroundColor3 = Color3.fromRGB(16, 16, 16)
-                                                        cell.BackgroundTransparency = 0.35
-                                                        cell.BorderSizePixel = 0
-                                                        cell.Parent = grid
-                                                end
-                                                y = y + gh + 4
-                                                if gw > max_w then max_w = gw end
-                                        end
-                                end
-
-                                att_holder.Size = UDim2.new(0, max_w + 6, 0, y)
-                        end
-
-                        local get_weapon_loadedammo = LPH_NO_VIRTUALIZE(function(weapon)
-                                local weapon_loadedammo = weapon:GetAttribute("LoadedAmmo")
-                                if weapon_loadedammo then
-                                        return weapon_loadedammo
-                                end
-
-                                local attachments = _FindFirstChild(weapon, "Attachments")
-                                if not attachments then
-                                        return 0
-                                end
-
-                                for _, attachment in attachments:GetChildren() do
-                                        local loadedammo = attachment:GetAttribute("LoadedAmmo")
-                                        if loadedammo then
-                                                return loadedammo
-                                        end
-                                end
-
-                                return 0
-                        end)
-
-                        local get_player_inventory = LPH_NO_VIRTUALIZE(function(player)
-                                local player_object = player_list[player]
-                                local game_data = player_object and player_object.game_data
-                                if not game_data then
-                                        return "", ""
-                                end
-
-                                local inventory = _FindFirstChild(game_data, "Inventory")
-                                if not (inventory) then
-                                        return "", ""
-                                end
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-                                local weapon, armor, inventoried, last = {}, {}, {}, {}
-                                -- v23.11: validates slot-stamped attachment names collected below
-                                local att_items_list = game:GetService("ReplicatedStorage"):FindFirstChild("ItemsList")
-                                for _, item in inventory:GetChildren() do
-                                        local item_name = item.Name
-                                        local slot = item:GetAttribute("Slot")
-                                        if not slot then
-                                                last[#last + 1] = {item_name}
-                                                continue
-                                        end
-
-                                        local found_slot = weapon_slots[slot]
-                                        if found_slot then
-                                                local durability = item:GetAttribute("Durability") or 1
-                                                local max_durability = item:GetAttribute("MaxDurability") or 1
-                                                local skin_name = item:GetAttribute("Skin")
-                                                local attachment_names = {}
-                                                local attachments = _FindFirstChild(item, "Attachments")
-                                                if attachments then
-                                                        -- v23.11: grips (and any other attachment) can sit one
-                                                        -- folder deeper inside the Attachments folder or be
-                                                        -- stamped as a slot->name attribute on the folder itself
-                                                        -- - both were missed before, so a gun with a grip fitted
-                                                        -- could show no grip icon at all. children are collected
-                                                        -- recursively (Folders are descended into) and string
-                                                        -- attributes whose value is a real ItemsList entry are
-                                                        -- added as well; everything is deduped by name.
-                                                        local seen_att = {}
-                                                        local function collect_attachments(folder)
-                                                                for _, attachment in folder:GetChildren() do
-                                                                        if attachment:IsA("Folder") then
-                                                                                collect_attachments(attachment)
-                                                                        elseif not seen_att[attachment.Name] then
-                                                                                seen_att[attachment.Name] = true
-                                                                                attachment_names[#attachment_names + 1] = attachment.Name
-                                                                        end
-                                                                end
-                                                                for _, attr_value in folder:GetAttributes() do
-                                                                        if type(attr_value) == "string" and attr_value ~= "" and not seen_att[attr_value] then
-                                                                                local entry = att_items_list and att_items_list:FindFirstChild(attr_value)
-                                                                                if entry then
-                                                                                        seen_att[attr_value] = true
-                                                                                        attachment_names[#attachment_names + 1] = attr_value
-                                                                                end
-                                                                        end
-                                                                end
-                                                        end
-                                                        collect_attachments(attachments)
-                                                end
-                                                weapon[found_slot] = {item_name, get_weapon_loadedammo(item), mathfloor(durability / max_durability * 100), skin_name, attachment_names}
-                                                continue
-                                        end
-
-                                        found_slot = armor_slots[slot]
-                                        if found_slot then
-                                                armor[found_slot] = {item_name}
-                                        end
-
-                                        local inventory = _FindFirstChild(item, "Inventory")
-                                        if not inventory then
-                                                if not found_slot then
-                                                        last[#last + 1] = {item_name}
-                                                end
-                                                continue
-                                        end
-
-                                        local current_inventory = {}
-                                        inventoried[#inventoried + 1] = {item_name, current_inventory}
-
-                                        for _, subitem in inventory:GetChildren() do
-                                                local subitem_name = subitem.Name
-                                                local amount = subitem:GetAttribute("Amount") or 1
-                                                if current_inventory[subitem_name] then
-                                                        current_inventory[subitem_name] = current_inventory[subitem_name] + (amount)
-                                                else
-                                                        current_inventory[subitem_name] = amount
-                                                end
-                                        end
-                                end
-
-                                table.sort(inventoried, function(a, b)
-                                        return a[1] < b[1]
-                                end)
-                                table.sort(last, function(a, b)
-                                        return a[1] < b[1]
-                                end)
-
-                                local text_buffer = ("%*'s Inventory\n"):format(player.Name)
-
-                        text_buffer = text_buffer .. ("[Hotbar]\n")
-                        for slot, item in weapon do
-                                local label = slot == weapon_slots.Melee and flare_name(item[1]) or gun_name_label(item[1])
-                                text_buffer = text_buffer .. (("\t%* - %* (%*%%)\n"):format(label, item[2], item[3]))
-                        end
-
-                        text_buffer = text_buffer .. ("[Armor]\n")
-                        for _, item in armor do
-                                text_buffer = text_buffer .. (("\t%*\n"):format(flare_name(item[1])))
-                        end
-
-                        text_buffer = text_buffer .. ("[Inventory]\n")
-                        for _, item in inventoried do
-                                text_buffer = text_buffer .. (("\t%* =>\n"):format(flare_name(item[1])))
-                                for subitem_name, subitem_amount in item[2] do
-                                        text_buffer = text_buffer .. (("\t\t%* => %*x\n"):format(flare_name(subitem_name), subitem_amount))
-                                end
-                        end
-
-                        text_buffer = text_buffer .. ("[Other]\n")
-                        for _, item in last do
-                                text_buffer = text_buffer .. (("\t%*\n"):format(flare_name(item[1])))
-                        end
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-                                -- [Attachments] data: gun mods render as icon grids in their own left-corner viewer
-                                local att_data = {}
-                                for slot, item in weapon do
-                                        local skin_name = item[4]
-                                        local has_skin = type(skin_name) == "string" and skin_name ~= "" and skin_name ~= "Default"
-                                        if slot ~= weapon_slots.Melee and (has_skin or #item[5] > 0) then
-                                                local att_label = gun_name_label(item[1])
-                                                if has_skin then
-                                                        att_label = ("%* [%*]"):format(att_label, skin_name)
-                                                end
-                                                att_data[#att_data + 1] = {label = att_label, attachments = item[5]}
-                                        end
-                                end
-
-                                return (text_buffer:gsub("[\r\n]$", "")), att_data
-                        end)
-                local inv_build_tick = 0
-                cheat.utility.new_heartbeat(LPH_JIT(function()
-                        if not inventory_holder.Visible or not target_player then -- idle: do not rebuild the inventory text every heartbeat
-                                if inventory_text.Text ~= "" then inventory_text.Text = "" end
-                                if inventory_holder.Size ~= UDim2.new(0, 0, 0, 0) then inventory_holder.Size = UDim2.new(0, 0, 0, 0) end
-                                att_refresh(nil) -- clears the attachment icon grid too
-                                return
-                        end
-                        local now = os.clock()
-                        if now - inv_build_tick < 0.15 then return end -- rebuild at ~6.7 Hz
-                        inv_build_tick = now
-                        local inventory, att_inventory = "", nil
-                        if target_player then
-                                inventory, att_inventory = get_player_inventory(target_player)
-                        end
-                        if inventory ~= inventory_text.Text then
-                                inventory_text.Text = inventory
-                                inventory_holder.Size = UDim2.new(0, inventory_text.TextBounds.X + 4, 0, inventory_text.TextBounds.Y + 2)
-                        end
-                        att_refresh(att_inventory)
-                end))
-                end
 
                 effsec:Toggle({Name = "Bullet tracers", Value = false, Flag = "bullet_tracers", Callback = function(bool)
                         bullet_tracers = bool
@@ -6824,382 +6325,6 @@ do
                         hit_sound_instance = cheat.hitsounds[str]
                 end})
                 hitsound_selection_dropdown.State(false)
-                -- moneyblox | item watchlist: pick the items you want (type in "Search item"
-                -- to filter the list) and get BOTTOM-LEFT toast cards in "<item> — <player>"
-                -- form when another player carries one, dies, leaves the game, or loots a
-                -- dead player's dropped item. card style = the stat-check toasts (Player
-                -- checker) but bottom-left and bigger (340px wide, TextSize 18). idle cost
-                -- is zero: nothing runs while the toggle is off, and while it is on the
-                -- scan only runs once per interval (Watch scan rate slider, default 5s).
-                do
-                    local watch_enabled = false
-                    local watch_items = {} -- wanted item names (hash set)
-                    local watch_all_values = {} -- every item name (dropdown list, sorted)
-                    local watch_filter = {} -- names matching the current search text
-                    local watch_search = ""
-                    local watch_state = {} -- player -> { items = name set, dead = bool }
-                    local watch_drops = {} -- dead player name -> { item = expiry time }
-                    local watch_cards = {} -- live toast cards, oldest first
-                    local watch_interval = 5 -- seconds between inventory scans
-                    local watch_ok_font, watch_font = pcall(function()
-                        return Font.fromEnum(Enum.Font.SourceSans)
-                    end)
-                    if not watch_ok_font then
-                        watch_font = Font.new("rbxasset://fonts/families/SourceSansPro.json")
-                    end
-                    local watch_tween_ok, tween_service = pcall(function()
-                        return game:GetService("TweenService")
-                    end)
-                    if not watch_tween_ok then
-                        tween_service = nil
-                    end
-                    local watch_tween_info = TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-                    local WATCH_LIFE, WATCH_MAX = 7, 8
-                    local WATCH_WIDTH = 340 -- stat-check toasts are 280 wide; ours are bigger
-                
-                    -- bottom-left toast stack (same recipe as the stat-check toasts,
-                    -- mirrored to the left edge and enlarged)
-                    local watch_holder = Instance.new("Frame")
-                    watch_holder.Name = "ItemWatchlistAlerts"
-                    watch_holder.Parent = game:GetService("CoreGui").RobloxGui
-                    watch_holder.BackgroundTransparency = 1
-                    watch_holder.BorderSizePixel = 0
-                    watch_holder.AnchorPoint = Vector2.new(0, 1)
-                    watch_holder.Position = UDim2.new(0, 12, 1, -12)
-                    watch_holder.Size = UDim2.new(0, WATCH_WIDTH, 1, -24)
-                    watch_holder.ZIndex = 50
-                
-                    local watch_list = Instance.new("UIListLayout")
-                    watch_list.Padding = UDim.new(0, 6)
-                    watch_list.SortOrder = Enum.SortOrder.LayoutOrder
-                    watch_list.VerticalAlignment = Enum.VerticalAlignment.Bottom
-                    watch_list.Parent = watch_holder
-                
-                    local watch_order = 0
-                
-                    local function watch_slide(card, x_offset)
-                        if not (tween_service and card.Parent) then return end
-                        pcall(function()
-                            tween_service:Create(card, watch_tween_info, { Position = UDim2.new(x_offset, 0, 0, 0) }):Play()
-                        end)
-                    end
-                
-                    local function watch_drop(card)
-                        for index = #watch_cards, 1, -1 do
-                            if watch_cards[index] == card then
-                                table.remove(watch_cards, index)
-                                break
-                            end
-                        end
-                        if card.Parent then
-                            watch_slide(card, -1) -- slide out to the left
-                            task.delay(0.25, function()
-                                pcall(function() card:Destroy() end)
-                            end)
-                        end
-                    end
-                
-                    -- names must not break the rich text markup
-                    local function watch_escape(str)
-                        str = tostring(str)
-                        str = str:gsub("&", "&amp;")
-                        str = str:gsub("<", "&lt;")
-                        str = str:gsub(">", "&gt;")
-                        return str
-                    end
-                
-                    local function watch_notify(message, accent)
-                        if not watch_enabled then return end
-                        watch_order = watch_order + 1
-                
-                        while #watch_cards >= WATCH_MAX do
-                            watch_drop(watch_cards[1])
-                        end
-                
-                        -- card shell (same recipe as the stat-check toasts, just bigger)
-                        local card = Instance.new("TextButton")
-                        card.Name = "watch_toast"
-                        card.AutoButtonColor = false
-                        card.BackgroundColor3 = Color3.fromRGB(23, 25, 26)
-                        card.BackgroundTransparency = 0.4
-                        card.BorderColor3 = Color3.fromRGB(0, 0, 0)
-                        card.BorderSizePixel = 0
-                        card.LayoutOrder = watch_order
-                        card.Position = UDim2.new(-1, 0, 0, 0)
-                        card.Size = UDim2.new(0, WATCH_WIDTH, 0, 0)
-                        card.AutomaticSize = Enum.AutomaticSize.Y
-                        card.Text = ""
-                        card.Parent = watch_holder
-                
-                        local accent_bar = Instance.new("Frame")
-                        accent_bar.Name = "accent"
-                        accent_bar.Position = UDim2.new(0, 0, 0, 0)
-                        accent_bar.Size = UDim2.new(0, 3, 1, 0)
-                        accent_bar.BackgroundColor3 = accent or Color3.fromRGB(220, 100, 100)
-                        accent_bar.BorderColor3 = Color3.fromRGB(0, 0, 0)
-                        accent_bar.BorderSizePixel = 0
-                        accent_bar.Parent = card
-                
-                        local label = Instance.new("TextLabel")
-                        label.Name = "watch_text"
-                        label.FontFace = watch_font
-                        label.RichText = true
-                        label.Text = message
-                        label.TextColor3 = Color3.fromRGB(230, 230, 230)
-                        label.TextSize = 18
-                        label.TextWrapped = true
-                        label.TextXAlignment = Enum.TextXAlignment.Left
-                        label.TextYAlignment = Enum.TextYAlignment.Top
-                        label.BackgroundTransparency = 1
-                        label.Position = UDim2.new(0, 10, 0, 0)
-                        label.Size = UDim2.new(1, -22, 0, 0)
-                        label.AutomaticSize = Enum.AutomaticSize.Y
-                        label.Parent = card
-                
-                        local pad = Instance.new("UIPadding")
-                        pad.PaddingTop = UDim.new(0, 8)
-                        pad.PaddingBottom = UDim.new(0, 8)
-                        pad.Parent = label
-                
-                        watch_cards[#watch_cards + 1] = card
-                        watch_slide(card, 0) -- slide in from the left
-                        card.MouseButton1Click:Connect(function()
-                            watch_drop(card)
-                        end)
-                
-                        task.delay(WATCH_LIFE, function()
-                            watch_drop(card)
-                        end)
-                    end
-                
-                    -- attachments are Instances inside nested Folders under the weapon's
-                    -- Attachments folder (same walk the weapon display uses); skins only
-                    -- exist as the weapon's Skin attribute, never as child instances
-                    local function watch_collect(folder, into)
-                        for _, entry in folder:GetChildren() do
-                            if entry:IsA("Folder") then
-                                watch_collect(entry, into)
-                            elseif watch_items[entry.Name] then
-                                into[entry.Name] = true
-                            end
-                        end
-                    end
-                
-                    -- inventory diff at the scan rate: pass 1 records deaths (so same-scan
-                    -- loots resolve), pass 2 diffs wanted items and fires the alerts
-                    local watch_tick = 0
-                    cheat.utility.new_heartbeat(LPH_NO_VIRTUALIZE(function()
-                        if not watch_enabled then return end
-                        local now = os.clock()
-                        if now - watch_tick < watch_interval then return end
-                        watch_tick = now
-                
-                        for dead_name, items in pairs(watch_drops) do
-                            for item, expiry in pairs(items) do
-                                if expiry < now then
-                                    items[item] = nil
-                                end
-                            end
-                            if not next(items) then
-                                watch_drops[dead_name] = nil
-                            end
-                        end
-                
-                        for player in pairs(cheat.player_list) do
-                            if player ~= LocalPlayer then -- our own inventory never alerts
-                                local state = watch_state[player]
-                                if not state then
-                                    state = { items = {}, dead = false }
-                                    watch_state[player] = state
-                                end
-                                local is_dead = false
-                                if player.Character then
-                                    local humanoid = player.Character:FindFirstChildOfClass("Humanoid")
-                                    is_dead = humanoid ~= nil and humanoid.Health <= 0
-                                end
-                                if is_dead and not state.dead then
-                                    state.dead = true
-                                    if next(state.items) then
-                                        local dropped = {}
-                                        for item in pairs(state.items) do
-                                            dropped[item] = now + 120
-                                        end
-                                        watch_drops[player.Name] = dropped
-                                        for item in pairs(state.items) do
-                                            watch_notify('<font color="rgb(255,255,0)">' .. watch_escape(item) .. '</font> — <font color="rgb(255,80,80)">' .. watch_escape(player.Name) .. '</font> ตาย', Color3.fromRGB(220, 100, 100))
-                                        end
-                                    end
-                                elseif not is_dead then
-                                    state.dead = false
-                                end
-                            end
-                        end
-                
-                        for player, player_object in pairs(cheat.player_list) do
-                            if player ~= LocalPlayer then
-                                local state = watch_state[player]
-                                if state then
-                                    local inventory = player_object and player_object.inventory
-                                    local current = {}
-                                    if inventory then
-                                        for _, item in inventory:GetChildren() do
-                                            if watch_items[item.Name] then
-                                                current[item.Name] = true
-                                            end
-                                            -- worn skin: a string attribute on the weapon
-                                            local skin_name = item:GetAttribute("Skin")
-                                            if skin_name and watch_items[skin_name] then
-                                                current[skin_name] = true
-                                            end
-                                            -- container items keep their contents in an
-                                            -- Inventory folder
-                                            local sub = item:FindFirstChild("Inventory")
-                                            if sub then
-                                                for _, subitem in sub:GetChildren() do
-                                                    if watch_items[subitem.Name] then
-                                                        current[subitem.Name] = true
-                                                    end
-                                                end
-                                            end
-                                            -- attachments: nested folders under Attachments
-                                            local att = item:FindFirstChild("Attachments")
-                                            if att then
-                                                watch_collect(att, current)
-                                            end
-                                        end
-                                    end
-                
-                                    local new_items = {}
-                                    for item in pairs(current) do
-                                        if not state.items[item] then
-                                            new_items[item] = true
-                                        end
-                                    end
-                                    if next(new_items) then
-                                        for item in pairs(new_items) do
-                                            local owner = nil
-                                            for dead_name, items in pairs(watch_drops) do
-                                                if items[item] then
-                                                    owner = dead_name
-                                                    break
-                                                end
-                                            end
-                                            if owner and owner ~= player.Name then
-                                                watch_drops[owner][item] = nil
-                                                watch_notify('<font color="rgb(255,255,0)">' .. watch_escape(item) .. '</font> — <font color="rgb(120,255,120)">' .. watch_escape(player.Name) .. '</font> Pick', Color3.fromRGB(100, 220, 120))
-                                            else
-                                                watch_notify('<font color="rgb(255,255,0)">' .. watch_escape(item) .. '</font> — <font color="rgb(255,255,0)">' .. watch_escape(player.Name) .. '</font>', Color3.fromRGB(220, 180, 60))
-                                            end
-                                        end
-                                    end
-                                    state.items = current
-                                end
-                            end
-                        end
-                    end))
-                
-                    -- leave detection is event-driven (no polling at all)
-                    local watch_leave_conn = Players.PlayerRemoving:Connect(function(player)
-                        local state = watch_state[player]
-                        if state and next(state.items) then
-                            for item in pairs(state.items) do
-                                watch_notify('<font color="rgb(255,255,0)">' .. watch_escape(item) .. '</font> — <font color="rgb(200,200,200)">' .. watch_escape(player.Name) .. '</font> Leave', Color3.fromRGB(160, 160, 160))
-                            end
-                        end
-                        watch_state[player] = nil
-                    end)
-                    cheat.utility.on_unload(function()
-                        watch_leave_conn:Disconnect()
-                        table.clear(watch_cards)
-                        watch_holder:Destroy()
-                    end)
-                
-                    -- ui: Combat > Misc > Effects/Logs, sub-controls hide until the toggle is on
-                    local watch_dropdown, watch_searchbox = nil, nil
-                    local watch_toggle = effsec:Toggle({Name = "Item Finder", Value = false, Flag = "item_watchlist", Callback = function(bool)
-                        watch_enabled = bool
-                        local vis = bool and true or false
-                        if watch_searchbox then watch_searchbox.State(vis) end
-                        if watch_dropdown then watch_dropdown.State(vis) end
-                    end})
-                    watch_searchbox = effsec:Textbox({Name = "Search item", Value = "", Flag = "item_watchlist_search", Callback = function(text)
-                        watch_search = tostring(text or "")
-                        table.clear(watch_filter)
-                        local filtered = {}
-                        if watch_search ~= "" then
-                            local q = watch_search:lower()
-                            for _, name in ipairs(watch_all_values) do
-                                if name:lower():find(q, 1, true) then
-                                    filtered[#filtered + 1] = name
-                                    watch_filter[name] = true
-                                end
-                            end
-                        else
-                            for _, name in ipairs(watch_all_values) do
-                                filtered[#filtered + 1] = name
-                            end
-                        end
-                        watch_dropdown.Refresh(filtered)
-                        -- re-check the visible selection after the refresh (the external ui
-                        -- lib may wipe it); hidden-by-filter selections stay in watch_items
-                        local visible_sel = {}
-                        for _, name in ipairs(filtered) do
-                            if watch_items[name] then
-                                visible_sel[#visible_sel + 1] = name
-                            end
-                        end
-                        watch_dropdown.Set(visible_sel)
-                    end})
-                    watch_dropdown = effsec:Dropdown({Name = "Finder items", Values = (function()
-                        for _, entry in project_delta.itemslist:GetChildren() do
-                            watch_all_values[#watch_all_values + 1] = entry.Name
-                        end
-                        -- gun skins are not ItemsList entries; they live in
-                        -- ReplicatedStorage.Skins as Skins/<weapon>/<skin> folders
-                        local ok_skins, skins = pcall(function()
-                            return game:GetService("ReplicatedStorage"):FindFirstChild("Skins")
-                        end)
-                        if ok_skins and skins then
-                            local seen = {}
-                            for _, name in ipairs(watch_all_values) do
-                                seen[name] = true
-                            end
-                            for _, weapon in skins:GetChildren() do
-                                for _, skin in weapon:GetChildren() do
-                                    if not seen[skin.Name] then
-                                        seen[skin.Name] = true
-                                        watch_all_values[#watch_all_values + 1] = skin.Name
-                                    end
-                                end
-                            end
-                        end
-                        table.sort(watch_all_values)
-                        return watch_all_values
-                    end)(), Value = {}, Flag = "item_watchlist_items", Multi = true, Callback = function(list)
-                        -- the ui passes an ARRAY of the selected (visible) values; anything
-                        -- hidden by the active search filter stays selected
-                        local keep = {}
-                        if watch_search ~= "" then
-                            for name in pairs(watch_items) do
-                                if not watch_filter[name] then
-                                    keep[name] = true
-                                end
-                            end
-                        end
-                        table.clear(watch_items)
-                        for _, name in ipairs(list or {}) do
-                            watch_items[name] = true
-                        end
-                        for name in pairs(keep) do
-                            watch_items[name] = true
-                        end
-                    end})
-                    watch_searchbox.State(false)
-                    watch_dropdown.State(false)
-                    effsec:Slider({Name = "Watch scan rate", Min = 0.5, Max = 10, Float = 0.5, Value = 5, Flag = "item_watchlist_rate", Suffix = "s", Callback = function(int)
-                        watch_interval = int
-                    end}).State(false)
-                end
 
 
 
@@ -7879,22 +7004,177 @@ do
                                 end
                         end)
                 end
-                task.spawn(function()
-                        while task.wait(0.5) do
-                                if cheat.auto_refill_mag and project_delta.fps_object then
-                                        pcall(function()
-                                                local fps_object = project_delta.fps_object
-                                                local mag = get_compatible_mag(fps_object)
-                                                if not mag then return end
-                                                local loaded = mag:GetAttribute("LoadedAmmo") or 0
-                                                local maxloaded = mag:GetAttribute("MaxLoadedAmmo") or 30
-                                                if loaded >= maxloaded then return end
-                                                local ammo = get_compatible_ammo(fps_object, nil)
-                                                if not ammo then return end
-                                                inventorymove_remote:FireServer(ammo:GetAttribute("Slot"), mag:GetAttribute("Slot"), ammo.Parent, mag.Parent, nil)
-                                        end)
-                                end
+                -- v23.30: "Auto refill mag" rebuilt 1:1 on the original pin.reta
+                -- V2 method (the uploaded pin.retaV2.luau is the reference). the
+                -- old loop only topped up ONE magazine of the CURRENTLY EQUIPPED
+                -- weapon - and only while that weapon had a live fps_object, with
+                -- a hardcoded 30-round max fallback that made full-size drums look
+                -- full - which is why the toggle did nothing for most guns. the
+                -- original scans the WHOLE replicated inventory instead: every
+                -- 0.5s it walks every container of
+                -- ReplicatedStorage.Players/<local>/Inventory, finds every
+                -- magazine (LoadedAmmo attribute / SlotType / ItemType / Mag /
+                -- Drum / AmmoBox names), and moves the first compatible ammo
+                -- stack into every mag below its real max through the
+                -- InventoryMove remote (the original's exact remote call shape:
+                -- ammoSlot, magSlot, ammoParent, magParent, nil). no equipped
+                -- weapon required. the scan runs through
+                -- cheat.utility.new_heartbeat so Unload stops it (the old
+                -- task.spawn while-loop kept running after unload).
+                local refill_itemslist = project_delta.itemslist
+                local refill_replicated = game:GetService("ReplicatedStorage")
+                local function refill_get_item_template(item_name)
+                        if refill_itemslist and refill_itemslist:FindFirstChild(item_name) then
+                                return refill_itemslist[item_name]:FindFirstChild("ItemProperties")
                         end
+                        local found = refill_replicated:FindFirstChild(item_name, true)
+                        if found then
+                                return found:FindFirstChild("ItemProperties") or (found.Parent and found.Parent:FindFirstChild("ItemProperties"))
+                        end
+                        return nil
+                end
+
+                -- the original's explicit mag -> compatible ammo map (verbatim)
+                local refill_mag_ammo_map = {
+                        -- 5.56x45mm
+                        Mag556 = {["556x45AP"]=true, ["556x45Tracer"]=true},
+                        ["20Rnd556"] = {["556x45AP"]=true, ["556x45Tracer"]=true},
+                        PMAG10rnd = {["556x45AP"]=true, ["556x45Tracer"]=true},
+                        Mag556Rnd100 = {["556x45AP"]=true, ["556x45Tracer"]=true},
+
+                        -- 7.62x39mm
+                        ["762x39MAG"] = {["762x39AP"]=true, ["762x39Tracer"]=true},
+                        ["762x39ImprMAG"] = {["762x39AP"]=true, ["762x39Tracer"]=true},
+                        ["762x39Rnd75Mag"] = {["762x39AP"]=true, ["762x39Tracer"]=true},
+
+                        -- 7.62x51mm (FAL & R700)
+                        ["20rndFAL"] = {["762x51AP"]=true, ["762x51Tracer"]=true},
+                        ["30rndFAL"] = {["762x51AP"]=true, ["762x51Tracer"]=true},
+                        MagR700 = {["762x51AP"]=true, ["762x51Tracer"]=true},
+
+                        -- 7.62x54mm (SVD & PKM)
+                        ["762x54Rnd10Mag"] = {["762x54AP"]=true, ["762x54Tracer"]=true},
+                        ["762x54Rnd20Mag"] = {["762x54AP"]=true, ["762x54Tracer"]=true},
+                        AmmoBoxPKM100rnd = {["762x54AP"]=true, ["762x54Tracer"]=true},
+
+                        -- 7.62x25mm (TT33 & VZ61 / PPSH)
+                        ["762x25MAG"] = {["762x25AP"]=true, ["762x25Tracer"]=true},
+                        ["762x25TTMAG"] = {["762x25AP"]=true, ["762x25Tracer"]=true},
+                        ["762x25Rnd71Mag"] = {["762x25AP"]=true, ["762x25Tracer"]=true},
+
+                        -- 9x18mm (Makarov & VZ61)
+                        ["9x18MakarovMAG"] = {["9x18AP"]=true, ["9x18Tracer"]=true, ["9x18Z"]=true},
+                        ["9x18MakarovDrumMag"] = {["9x18AP"]=true, ["9x18Tracer"]=true, ["9x18Z"]=true},
+                        ["9x18vzMag"] = {["9x18AP"]=true, ["9x18Tracer"]=true, ["9x18Z"]=true},
+                        ["9x18vzDrumMag"] = {["9x18AP"]=true, ["9x18Tracer"]=true, ["9x18Z"]=true},
+
+                        -- 9x19mm (MP443 & MP5)
+                        ["9x19MP443MAG"] = {["9x19AP"]=true, ["9x19Tracer"]=true},
+                        ["9x19MP5MAG"] = {["9x19AP"]=true, ["9x19Tracer"]=true},
+                        ["9x19MP5DrumMAG"] = {["9x19AP"]=true, ["9x19Tracer"]=true},
+
+                        -- 9x39mm (AsVal / VSS)
+                        ["9x39Mag"] = {["9x39AP"]=true, ["9x39Z"]=true},
+                        ["9x39Rnd30Mag"] = {["9x39AP"]=true, ["9x39Z"]=true},
+
+                        -- 12 Gauge (Saiga)
+                        SaigaMag5rnd = {["12gaAP"]=true, ["12gaBuckshot"]=true, ["12gaFlechette"]=true, ["12gaSlug"]=true},
+                        SaigaMag20rnd = {["12gaAP"]=true, ["12gaBuckshot"]=true, ["12gaFlechette"]=true, ["12gaSlug"]=true},
+
+                        -- .338 Lapua (TFZ98S)
+                        MagTFZ98 = {["338AP"]=true, ["338T"]=true},
+
+                        -- .45 ACP (MK23)
+                        MK23ExtMag = {["45AP"]=true, ["45Tracer"]=true},
+                }
+
+                local refill_acc = 0
+                cheat.utility.new_heartbeat(function(delta)
+                        refill_acc += delta
+                        if refill_acc < 0.5 then return end
+                        refill_acc = 0
+                        if not cheat.auto_refill_mag then return end
+                        pcall(function()
+                                local local_game_data = project_delta.local_game_data
+                                if not (local_game_data and local_game_data.Inventory and local_game_data.Inventory.Parent) then return end
+                                -- Scan all containers in inventory
+                                for _, container in ipairs(local_game_data.Inventory:GetChildren()) do
+                                        local inventory = _FindFirstChild(container, "Inventory")
+                                        if not inventory then continue end
+                                        for _, item in ipairs(inventory:GetChildren()) do
+                                                local loadedAmmo = item:GetAttribute("LoadedAmmo")
+                                                local propObj = item:FindFirstChild("ItemProperties")
+                                                local propVal = (propObj and propObj:IsA("ObjectValue")) and propObj.Value
+                                                local templateProp = refill_get_item_template(item.Name) or (propVal and refill_get_item_template(propVal.Name))
+
+                                                local slotType = item:GetAttribute("SlotType") or (templateProp and templateProp:GetAttribute("SlotType"))
+                                                local itemType = item:GetAttribute("ItemType") or (templateProp and templateProp:GetAttribute("ItemType"))
+
+                                                local isMag = (loadedAmmo ~= nil) or (slotType == "Magazine") or (itemType == "Magazine") or item.Name:find("Mag") or item.Name:find("Drum") or item.Name:find("AmmoBox")
+
+                                                if isMag then
+                                                        loadedAmmo = loadedAmmo or 0
+                                                        local maxAmmo = item:GetAttribute("MaxLoadedAmmo") or (templateProp and templateProp:GetAttribute("MaxLoadedAmmo")) or item:GetAttribute("MaxAmmo") or item:GetAttribute("Capacity") or 30
+
+                                                        if loadedAmmo < maxAmmo then
+                                                                -- Retrieve exact compatible ammo types for this magazine
+                                                                local compatibleAmmo = (templateProp and templateProp:FindFirstChild("CompatibleAmmo")) or (propVal and propVal:FindFirstChild("CompatibleAmmo"))
+                                                                local magCaliber = (templateProp and templateProp:GetAttribute("AmmoType")) or (propVal and propVal:GetAttribute("AmmoType")) or item:GetAttribute("AmmoType")
+                                                                local explicitMap = refill_mag_ammo_map[item.Name]
+                                                                local foundAmmo = nil
+
+                                                                for _, c2 in ipairs(local_game_data.Inventory:GetChildren()) do
+                                                                        local inv2 = _FindFirstChild(c2, "Inventory")
+                                                                        if not inv2 then continue end
+                                                                        for _, ammoItem in ipairs(inv2:GetChildren()) do
+                                                                                local ammoAmount = ammoItem:GetAttribute("Amount")
+                                                                                if ammoAmount and ammoAmount > 0 then
+                                                                                        local ammoTemplate = refill_get_item_template(ammoItem.Name)
+                                                                                        local ammoSlotType = ammoItem:GetAttribute("SlotType") or (ammoTemplate and ammoTemplate:GetAttribute("SlotType"))
+                                                                                        local ammoItemType = ammoItem:GetAttribute("ItemType") or (ammoTemplate and ammoTemplate:GetAttribute("ItemType"))
+
+                                                                                        -- Filter out medical/consumable items explicitly
+                                                                                        if ammoSlotType ~= "Consumable" and ammoItemType ~= "Consumable" and not ammoItem.Name:find("AI%d") and not ammoItem.Name:find("AA%d") and not ammoItem.Name:find("Serum") and not ammoItem.Name:find("Bandage") then
+                                                                                                local isCompat = false
+                                                                                                if explicitMap and explicitMap[ammoItem.Name] then
+                                                                                                        isCompat = true
+                                                                                                elseif compatibleAmmo then
+                                                                                                        isCompat = (compatibleAmmo:GetAttribute(ammoItem.Name) ~= nil)
+                                                                                                end
+                                                                                                if not isCompat and magCaliber and magCaliber ~= "" then
+                                                                                                        isCompat = (ammoSlotType == magCaliber) or ammoItem.Name:find(magCaliber)
+                                                                                                end
+                                                                                                if not isCompat then
+                                                                                                        local cleanMag = item.Name:gsub("Mag.*", ""):gsub("Drum.*", ""):gsub("AmmoBox.*", ""):gsub("20Rnd", ""):gsub("30Rnd", ""):gsub("100Rnd", "")
+                                                                                                        if cleanMag ~= "" and cleanMag ~= item.Name then
+                                                                                                                isCompat = ammoItem.Name:find(cleanMag)
+                                                                                                        end
+                                                                                                end
+
+                                                                                                if isCompat then
+                                                                                                        foundAmmo = ammoItem
+                                                                                                        break
+                                                                                                end
+                                                                                        end
+                                                                                end
+                                                                        end
+                                                                        if foundAmmo then break end
+                                                                end
+
+                                                                if foundAmmo then
+                                                                        local ammoSlot = foundAmmo:GetAttribute("Slot")
+                                                                        local magSlot = item:GetAttribute("Slot")
+                                                                        local ammoParent = foundAmmo.Parent
+                                                                        local magParent = item.Parent
+                                                                        if ammoSlot and magSlot and ammoParent and magParent then
+                                                                                inventorymove_remote:FireServer(ammoSlot, magSlot, ammoParent, magParent, nil)
+                                                                        end
+                                                                end
+                                                        end
+                                                end
+                                        end
+                                end
+                        end)
                 end)
 
                 local local_gameplayvars, lpo = project_delta.local_game_data.Status.GameplayVariables, cheat.player_list[LocalPlayer]
@@ -9276,172 +8556,6 @@ do
                 end)
 
 
-                cheat.raid_info = false
-                mscsec:Toggle({Name = "Raid info", Value = false, Flag = "raid_info", Callback = function(bool)
-                        cheat.raid_info = bool
-                end})
-                do
-                        local raid_tick = 0
-                        local price_cache = {}
-                        local raid_gui = Instance.new("ScreenGui")
-                        raid_gui.Name = "SwimRaidInfo"
-                        raid_gui.ResetOnSpawn = false
-                        raid_gui.IgnoreGuiInset = true
-                        raid_gui.DisplayOrder = -1
-                        raid_gui.Enabled = false
-                        raid_gui.Parent = game:GetService("CoreGui")
-                        local raid_outer = Instance.new("Frame")
-                        raid_outer.Name = "Panel"
-                        raid_outer.Size = UDim2.fromOffset(220, 132)
-                        raid_outer.Position = UDim2.new(0, 40, 0, 120)
-                        raid_outer.BackgroundColor3 = Color3.fromRGB(19, 19, 19)
-                        raid_outer.BorderSizePixel = 0
-                        raid_outer.AnchorPoint = Vector2.new(0, 0)
-                        raid_outer.Active = true
-                        raid_outer.Parent = raid_gui
-                        do
-                                local drag, ox, oy, mx, my = false, 0, 0, 0, 0
-                                raid_outer.InputBegan:Connect(function(input)
-                                        if input.UserInputType == Enum.UserInputType.MouseButton1 then
-                                                drag = true
-                                                ox, oy = raid_outer.Position.X.Offset, raid_outer.Position.Y.Offset
-                                                mx, my = input.Position.X, input.Position.Y
-                                        end
-                                end)
-                                UserInputService.InputChanged:Connect(function(input)
-                                        if drag and input.UserInputType == Enum.UserInputType.MouseMovement then
-                                                local vs = Camera.ViewportSize
-                                                raid_outer.Position = UDim2.new(0, math.clamp(ox + input.Position.X - mx, 0, math.max(vs.X - raid_outer.AbsoluteSize.X, 0)), 0, math.clamp(oy + input.Position.Y - my, 0, math.max(vs.Y - raid_outer.AbsoluteSize.Y, 0)))
-                                        end
-                                end)
-                                UserInputService.InputEnded:Connect(function(input)
-                                        if input.UserInputType == Enum.UserInputType.MouseButton1 then drag = false end
-                                end)
-                        end
-                        local raid_stroke = Instance.new("UIStroke")
-                        raid_stroke.Thickness = 1
-                        raid_stroke.Color = Library.Theme.accent
-                        raid_stroke.Parent = raid_outer
-                        local raid_title = Instance.new("TextLabel")
-                        raid_title.BackgroundTransparency = 1
-                        raid_title.BorderSizePixel = 0
-                        raid_title.Position = UDim2.new(0, 8, 0, 4)
-                        raid_title.Size = UDim2.new(1, -16, 0, 16)
-                        raid_title.FontFace = Fonts.Get("TahomaXP")
-                        raid_title.TextSize = 12
-                        raid_title.TextXAlignment = Enum.TextXAlignment.Left
-                        raid_title.TextColor3 = Library.Theme.accent
-                        raid_title.Text = "Raid info"
-                        raid_title.Parent = raid_outer
-                        local raid_rows = {}
-                        local raid_defs = {"Players", "Loot", "Top item", "K/D", "Reports", "HSR"}
-                        for i, name in raid_defs do
-                                local l = Instance.new("TextLabel")
-                                l.BackgroundTransparency = 1
-                                l.BorderSizePixel = 0
-                                l.Position = UDim2.new(0, 8, 0, 22 + (i - 1) * 16)
-                                l.Size = UDim2.new(0.5, -8, 0, 16)
-                                l.FontFace = Fonts.Get("TahomaXP")
-                                l.TextSize = 12
-                                l.TextXAlignment = Enum.TextXAlignment.Left
-                                l.TextColor3 = Color3.fromRGB(230, 230, 230)
-                                l.Text = name
-                                l.Parent = raid_outer
-                                local v = Instance.new("TextLabel")
-                                v.BackgroundTransparency = 1
-                                v.BorderSizePixel = 0
-                                v.Position = UDim2.new(0.5, 0, 0, 22 + (i - 1) * 16)
-                                v.Size = UDim2.new(0.5, -8, 0, 16)
-                                v.FontFace = Fonts.Get("TahomaXP")
-                                v.TextSize = 12
-                                v.TextXAlignment = Enum.TextXAlignment.Right
-                                v.TextColor3 = Color3.fromRGB(230, 230, 230)
-                                v.TextTruncate = Enum.TextTruncate.AtEnd
-                                v.Text = "-"
-                                v.Parent = raid_outer
-                                raid_rows[name] = v
-                        end
-                        local function item_base(name)
-                                return tostring(name):gsub("_unlocked$", ""):gsub("_T%d+$", "")
-                        end
-                        local function item_price(name)
-                                if price_cache[name] ~= nil then return price_cache[name] end
-                                local list = game:GetService("ReplicatedStorage"):FindFirstChild("ItemsList")
-                                local item = list and (list:FindFirstChild(name) or list:FindFirstChild(item_base(name)))
-                                local props = item and item:FindFirstChild("ItemProperties")
-                                local price = props and tonumber(props:GetAttribute("Price")) or 0
-                                if #price_cache < 2000 then price_cache[name] = price end
-                                return price
-                        end
-                        local function inventory_value(folder, depth)
-                                if not folder or depth > 6 then return 0, nil, 0 end
-                                local total, best_name, best_value = 0, nil, 0
-                                for _, obj in folder:GetChildren() do
-                                        local amount = tonumber(obj:GetAttribute("Amount")) or 1
-                                        local value = item_price(obj.Name) * math.max(1, math.floor(amount))
-                                        total = total + (value)
-                                        if value > best_value then
-                                                best_value, best_name = value, obj.Name
-                                        end
-                                        local nested = obj:FindFirstChild("Inventory")
-                                        local child_value, child_name, child_best = inventory_value(nested, depth + 1)
-                                        total = total + (child_value)
-                                        if child_best > best_value then
-                                                best_value, best_name = child_best, child_name
-                                        end
-                                end
-                                return total, best_name, best_value
-                        end
-                        cheat.utility.new_renderstepped(function()
-                                if not cheat.raid_info then
-                                        if raid_gui.Enabled then raid_gui.Enabled = false end
-                                        return
-                                end
-                                if not raid_gui.Enabled then raid_gui.Enabled = true end
-                                local now = os.clock()
-                                if now - raid_tick < 1.5 then return end
-                                raid_tick = now
-                                local folder = game:GetService("ReplicatedStorage"):FindFirstChild("Players")
-                                local data = folder and folder:FindFirstChild(LocalPlayer.Name)
-                                local status = data and data:FindFirstChild("Status")
-                                local journey = status and status:FindFirstChild("Journey")
-                                local stats = journey and journey:FindFirstChild("Statistics")
-                                local gameplay = status and status:FindFirstChild("GameplayVariables")
-                                local kills = stats and (stats:GetAttribute("K_PVP") or stats:GetAttribute("Kills")) or 0
-                                local deaths = stats and (stats:GetAttribute("D_PVP") or stats:GetAttribute("Deaths")) or 0
-                                local kd = kills / math.max(1, deaths or 0)
-                                local reps = 0
-                                local uac = status and status:FindFirstChild("UAC")
-                                local repf = uac and uac:FindFirstChild("Reports")
-                                if repf then
-                                        local amount = repf:GetAttribute("Amount")
-                                        if typeof(amount) == "number" then
-                                                reps = math.max(0, math.floor(amount))
-                                        else
-                                                for i = 0, 10 do
-                                                        local value = repf:GetAttribute(tostring(i))
-                                                        if typeof(value) == "number" then reps = reps + (value)end
-                                                end
-                                        end
-                                end
-                                local hs, bs = 0, 0
-                                local combat = gameplay and gameplay:FindFirstChild("Combat")
-                                if combat then
-                                        hs = combat:GetAttribute("Headshots") or 0
-                                        bs = combat:GetAttribute("Bodyshots") or 0
-                                end
-                                local hsr = (hs + bs) > 0 and math.ceil(hs / (hs + bs) * 100) or 0
-                                local total_value, best_name, best_value = inventory_value(data and data:FindFirstChild("Inventory"), 0)
-                                local hotbar_value = inventory_value(data and data:FindFirstChild("Hotbar"), 0)
-                                total_value = total_value + (hotbar_value)
-                                raid_rows["Players"].Text = tostring(#Players:GetPlayers())
-                                raid_rows["Loot"].Text = tostring(total_value)
-                                raid_rows["Top item"].Text = (best_name or "-") .. " (" .. best_value .. ")"
-                                raid_rows["K/D"].Text = kills .. "/" .. deaths .. " (" .. ("%.1f"):format(kd) .. ")"
-                                raid_rows["Reports"].Text = tostring(reps)
-                                raid_rows["HSR"].Text = hsr .. "%"
-                        end)
-                end
                 local boss_toggle = mscsec:Toggle({Name = "Boss tracker", Value = false, Flag = "boss_tracker", Callback = function(bool)
                         cheat.boss_tracker = bool
                 end})
@@ -10033,21 +9147,6 @@ do
                         wanted_plr_model:Destroy()
                 end
 
-                local avatar_userid_textbox = nil
-                local avatar_toggle = mscsec:Toggle({Name = "Avatar changer", Value = false, Flag = "view_avatar_changer", Callback = function(bool)
-                        avatar_changer = bool
-                        if avatar_userid_textbox then avatar_userid_textbox.State(bool) end
-                        task.spawn(change_avatar)
-                end})
-                avatar_userid_textbox = mscsec:Textbox({
-                        Name = "Avatar UserId",
-                        Value = "80254",
-                        Flag = "view_avatar_userid",
-                        Callback = function()
-                                task.spawn(change_avatar)
-                        end
-                })
-                avatar_userid_textbox.State(false)
 
                 local character_childadded
                 if LocalPlayer.Character then
@@ -10241,55 +9340,6 @@ do
 
                 if LocalPlayer.Character then task.spawn(update_neck_loop, LocalPlayer.Character) end
                 LocalPlayer.CharacterAdded:Connect(update_neck_loop)
-        end
-        do
-                cheat.dressSkin = function(model, item_name, selected_skin)
-                        local folder = game:GetService("ReplicatedStorage"):FindFirstChild("Skins")
-                        if not model or not folder then return end
-                        local item = folder:FindFirstChild(item_name)
-                        local skin = item and item:FindFirstChild(selected_skin)
-                        if not skin then return end
-                        local textures = skin:FindFirstChild("Textures")
-                        local materials = skin:FindFirstChild("Materials")
-                        if not textures and not materials then return end
-                        local parts = {}
-                        for _, child in model:GetChildren() do
-                                table.insert(parts, child)
-                                for _, nested in child:GetChildren() do
-                                        table.insert(parts, nested)
-                                end
-                        end
-                        for _, part in parts do
-                                local key = part:GetAttribute("Skinnable")
-                                local texture = key and textures and textures:FindFirstChild(key)
-                                if texture then
-                                        pcall(function()
-                                                for _, old in part:GetChildren() do
-                                                        if old:IsA(texture.ClassName) then old:Destroy() end
-                                                end
-                                                local copy = texture:Clone()
-                                                copy.Name = "SurfaceAppearance"
-                                                copy.Parent = part
-                                                local transparency = copy:GetAttribute("Transparency")
-                                                if transparency and part:IsA("BasePart") and part.Transparency ~= 1 then part.Transparency = transparency end
-                                        end)
-                                end
-                                local material = key and materials and materials:FindFirstChild(key)
-                                if material and part:IsA("BasePart") then
-                                        pcall(function()
-                                                for _, old in part:GetChildren() do
-                                                        if old:IsA("SurfaceAppearance") then old:Destroy() end
-                                                end
-                                                local color = material:GetAttribute("Color")
-                                                local transparency = material:GetAttribute("Transparency")
-                                                local material_name = material:GetAttribute("Name")
-                                                if color then part.Color = color end
-                                                if transparency then part.Transparency = transparency end
-                                                if material_name and Enum.Material[material_name] then part.Material = Enum.Material[material_name] end
-                                        end)
-                                end
-                        end
-                end
         end
 end
 
@@ -10534,22 +9584,10 @@ do
                 local speed_toggle = movebox:Toggle({Name = "Speedhack", Value = false, Flag = "speedhack", Callback = function(bool)
                         speedhack = bool
                 end})
-                movebox:Toggle({Name = "Speedhack auto speed", Value = false, Flag = "speedhack_autospeed", Callback = function(bool)
-                        speedhack_autospeed = bool
-                end})
-                movebox:Slider({Name = "Speedhack speed", Min = 1, Max = 24, Float = 0.1, Value = 18.2, Flag = "speedhack_speed", Callback = function(int)
+                movebox:Slider({Name = "Speedhack speed", Min = 1, Max = 21.2, Float = 0.1, Value = 18.2, Flag = "speedhack_speed", Callback = function(int)
                         speedhack_speed = int
                 end})
-                movebox:Slider({Name = "Auto speed offset", Min = -5, Max = 5, Float = 0.1, Value = 3.5, Flag = "speedhack_autospeed_offset", Callback = function(int)
-                        speedhack_autospeed_offset = int
-                end})
 
-                local jump_toggle = movebox:Toggle({Name = "Jumphack", Value = false, Flag = "jumphack", Callback = function(bool)
-                        jumphack = bool
-                end})
-                movebox:Slider({Name = "Jumphack height", Min = 1, Max = 10, Float = 0.1, Value = 5, Flag = "jumphack_height", Callback = function(int)
-                        jumphack_height = int
-                end})
 
                 local fh_keybind; fh_keybind = movebox:Toggle({Name = "Flyhack", Value = false, Flag = "flyhack", Callback = function(bool)
                         flyhack = bool
@@ -10605,20 +9643,6 @@ do
                 local swim_platform
                 local swim_params = nil -- reused raycast params for the Yuki water probe
                 local swim_mode_dropdown = nil
-                local swim_toggle = movebox:Toggle({Name = "Yuki", Value = false, Flag = "swim_override", Callback = function(bool)
-                        swim_override = bool
-                        if swim_mode_dropdown then swim_mode_dropdown.State(bool) end
-                        if not bool and swim_platform then
-                                pcall(function() swim_platform:Destroy() end)
-                                swim_platform = nil
-                        end
-                end})
-                swim_mode_dropdown = movebox:Dropdown({Name = "yuki mode", Values = {"Jesus", "Moses"}, Value = "Jesus", Flag = "swim_mode", Multi = false, Callback = function() end})
-                swim_mode_dropdown.State(false)
-                movebox:Toggle({Name = "Ignore water", Value = false, Flag = "ignore_water", Callback = function(bool)
-                        ignore_water = bool
-                        cheat.ignore_water = bool
-                end})
 
         local spider_params, spider_params_char -- fps fix: reused raycast params instead of per-frame allocations
         cheat.utility.new_renderstepped(LPH_NO_VIRTUALIZE(function(delta)
@@ -11336,7 +10360,7 @@ desync_x_rotate, desync_y_rotate, desync_z_rotate = math.rad(6 * 18), math.rad(1
                                 Library.ConfigFlags["antiaim_pitch"](active)
                         end
                 end
-                local ds_keybind; ds_keybind = dscsec:Toggle({Name = "Enabled", Value = false, Flag = "desync_enabled", Callback = function(bool)
+                local ds_keybind; ds_keybind = dscsec:Toggle({Name = "Underground", Value = false, Flag = "desync_enabled", Callback = function(bool)
                         desync_enabled = bool
                         desync_pitch_sync() -- v24.3: pitch follows desync
                         local vis = bool and true or false
@@ -11349,7 +10373,7 @@ desync_x_rotate, desync_y_rotate, desync_z_rotate = math.rad(6 * 18), math.rad(1
                         if ds_vy_slider then ds_vy_slider.State(vis) end
                         if ds_vz_slider then ds_vz_slider.State(vis) end
                         if ds_vis_toggle then ds_vis_toggle.State(vis) end
-                end}):Keybind({Name = "DESYNC", Mode = "Toggle", Value = false, Flag = "desync_enabled_key", Link = "desync_enabled", Callback = function(bool)
+                end}):Keybind({Name = "Underground", Mode = "Toggle", Value = false, Flag = "desync_enabled_key", Link = "desync_enabled", Callback = function(bool)
                         desync_enabled_key = desync_enabled and bool
                         ds_keybind.Set(desync_enabled_key, true)
                         desync_pitch_sync() -- v24.3: pitch follows desync
@@ -11922,752 +10946,6 @@ do
         end
 end
 
-do
-        local skin_weapons_sec = ui.sections.skins_browser
-        local skin_list_sec = ui.sections.skins_actions
-        local mods_sec = ui.sections.weapon_mods
-        local guns_sec = ui.sections.weapon_list
-
-        local function skins_folder()
-                return game:GetService("ReplicatedStorage"):FindFirstChild("Skins")
-        end
-        local function items_list()
-                return game:GetService("ReplicatedStorage"):FindFirstChild("ItemsList")
-        end
-        local function items_models()
-                return game:GetService("ReplicatedStorage"):FindFirstChild("ItemsListModels")
-        end
-        local function skin_item_names()
-                local f = skins_folder()
-                local out = {}
-                if f then
-                        for _, i in f:GetChildren() do out[#out + 1] = i.Name end
-                end
-                table.sort(out)
-                return out
-        end
-        local function item_icon(name)
-                local list = items_list()
-                if not list then return "" end
-                local function icon_of(entry)
-                        if not entry then return nil end
-                        local props = entry:FindFirstChild("ItemProperties")
-                        if props then
-                                local attr = props:GetAttribute("ItemIcon") or props:GetAttribute("Icon")
-                                if type(attr) == "string" and attr:find("://", 1, true) then return attr end
-                                local icon = props:FindFirstChild("ItemIcon")
-                                if icon and icon.Image ~= "" then return icon.Image end
-                        end
-                        local deep = entry:FindFirstChild("ItemIcon", true)
-                        if deep and deep:IsA("ImageLabel") and deep.Image ~= "" then return deep.Image end
-                        return nil
-                end
-                local direct = list:FindFirstChild(name)
-                local img = icon_of(direct)
-                if img then return img end
-                local f = skins_folder()
-                local folder = f and f:FindFirstChild(name)
-                if folder then
-                        for _, skn in folder:GetChildren() do
-                                local attr = skn:GetAttribute("ItemIcon")
-                                if type(attr) == "string" and attr:find("://", 1, true) then return attr end
-                                local sic = skn:FindFirstChild("ItemIcon", true)
-                                if sic and sic:IsA("ImageLabel") and sic.Image ~= "" then return sic.Image end
-                        end
-                end
-                local base = tostring(name):gsub("_unlocked$", ""):gsub("_T%d+$", "")
-                if base ~= name then
-                        img = icon_of(list:FindFirstChild(base))
-                        if img then return img end
-                end
-                for _, entry in list:GetChildren() do
-                        if entry.Name == base or string.find(entry.Name, base, 1, true) or string.find(base, entry.Name, 1, true) then
-                                img = icon_of(entry)
-                                if img then return img end
-                        end
-                end
-                return ""
-        end
-        local function skin_icon(item, skin)
-                local f = skins_folder()
-                local folder = f and f:FindFirstChild(item)
-                local skn = folder and folder:FindFirstChild(skin)
-                if skn then
-                        local attr = skn:GetAttribute("ItemIcon")
-                        if type(attr) == "string" and attr:find("://", 1, true) then return attr end
-                        local icon = skn:FindFirstChild("ItemIcon", true)
-                        if icon and icon:IsA("ImageLabel") and icon.Image ~= "" then return icon.Image end
-                end
-                return item_icon(item)
-        end
-        local function skin_names_of(item, filter)
-                local f = skins_folder()
-                local folder = f and f:FindFirstChild(item)
-                local out = {}
-                if folder then
-                        for _, s in folder:GetChildren() do
-                                if not filter or filter == "" or string.find(string.lower(s.Name), string.lower(filter), 1, true) then
-                                        out[#out + 1] = s.Name
-                                end
-                        end
-                end
-                table.sort(out)
-                if #out == 0 then out = {"Default"} end
-                return out
-        end
-        local skin_choices = {}
-        local skin_item, skin_name, skin_filter = nil, "Default", ""
-        local skin_auto = true
-        local skin_last_model = nil
-        local function skin_key_of(obj)
-                if typeof(obj) ~= "Instance" or not obj:IsA("ObjectValue") then return nil end
-                local ref = obj.Value
-                if not ref then return nil end
-                local props = ref:FindFirstChild("ItemProperties")
-                local special = props and props:GetAttribute("SpecialSkinItem")
-                if type(special) == "string" and special ~= "" then return special end
-                return ref.Name
-        end
-        local function skin_owned(item)
-                local out = {}
-                local seen = {}
-                local folder = game:GetService("ReplicatedStorage"):FindFirstChild("Players")
-                local data = folder and folder:FindFirstChild(LocalPlayer.Name)
-                if not data then return out end
-                local valid = {[item] = true}
-                local f = skins_folder()
-                local skins = f and f:FindFirstChild(item)
-                if skins then
-                        for _, s in skins:GetChildren() do
-                                local ms = s:GetAttribute("ModelSkin")
-                                if type(ms) == "string" and ms ~= "" then valid[ms] = true end
-                        end
-                end
-                local function scan(root)
-                        if not root then return end
-                        for _, v in root:GetChildren() do
-                                if not seen[v] and v:IsA("ObjectValue") then
-                                        if valid[v.Name] or valid[skin_key_of(v) or ""] then
-                                                seen[v] = true
-                                                out[#out + 1] = v
-                                        end
-                                end
-                                local inner = v:FindFirstChild("Inventory")
-                                if inner then scan(inner) end
-                        end
-                end
-                scan(data:FindFirstChild("Inventory"))
-                scan(data:FindFirstChild("Hotbar"))
-                return out
-        end
-        local function skin_stamp(obj, item, skin)
-                local list = items_list()
-                local f = skins_folder()
-                local sk = f and f:FindFirstChild(item)
-                local skn = sk and sk:FindFirstChild(skin)
-                local model_skin = skn and skn:GetAttribute("ModelSkin")
-                local target = (type(model_skin) == "string" and model_skin ~= "" and model_skin) or nil
-                if not target and list and list:FindFirstChild(item) then target = item end
-                if obj:GetAttribute("Skin") == skin and (not target or obj.Name == target) then return false end
-                if target and obj.Name ~= target then
-                        obj.Name = target
-                        local ref = list and list:FindFirstChild(target)
-                        if ref then obj.Value = ref end
-                end
-                obj:SetAttribute("Skin", skin)
-                return true
-        end
-        local function skin_apply(item, skin)
-                local n = 0
-                for _, obj in skin_owned(item) do
-                        if skin_stamp(obj, item, skin) then n = n + (1)end
-                end
-                local vm = Camera and _FindFirstChildOfClass(Camera, "Model")
-                if vm then cheat.dressSkin(vm, item, skin) end
-                local char = LocalPlayer.Character
-                local tool = char and _FindFirstChildOfClass(char, "Tool")
-                if tool then cheat.dressSkin(tool, item, skin) end
-                return n
-        end
-        local function skin_serialize()
-                local out = {}
-                for item, skin in skin_choices do
-                        out[#out + 1] = item .. "/" .. skin
-                end
-                table.sort(out)
-                return table.concat(out, ";")
-        end
-        Library.Flags["skins_saves"] = Library.Flags["skins_saves"] or ""
-        Library.ConfigFlags["skins_saves"] = function(v)
-                if type(v) ~= "string" or v == "" then return end
-                local n = 0
-                for chunk in v:gmatch("[^;]+") do
-                        local item, skin = chunk:match("^%s*([^/]+)/([^/]+)%s*$")
-                        if item and skin then
-                                skin_choices[item] = skin
-                                n = n + (skin_apply(item, skin))
-                        end
-                end
-                Library.Flags["skins_saves"] = v
-                Library.Notification("Skins loaded (" .. n .. " applied)", 3)
-        end
-        local function make_grid(parent)
-                local f = Instance.new("Frame")
-                f.Name = "IconGrid"
-                f.BackgroundTransparency = 1
-                f.BorderSizePixel = 0
-                f.Size = UDim2.new(1, 0, 0, 0)
-                f.AutomaticSize = Enum.AutomaticSize.Y
-                f.Parent = parent
-                local layout = Instance.new("UIGridLayout")
-                layout.CellSize = UDim2.fromOffset(52, 52)
-                layout.CellPadding = UDim2.fromOffset(4, 4)
-                layout.SortOrder = Enum.SortOrder.LayoutOrder
-                layout.Parent = f
-                local pad = Instance.new("UIPadding")
-                pad.PaddingLeft = UDim.new(0, 10)
-                pad.Parent = f
-                return f
-        end
-        local function grid_cell(grid, image, caption, order)
-                local b = Instance.new("ImageButton")
-                b.Name = caption
-                b.LayoutOrder = order or 0
-                b.BackgroundColor3 = Color3.fromRGB(28, 28, 30)
-                b.BorderSizePixel = 0
-                b.Image = image or ""
-                b.ScaleType = Enum.ScaleType.Fit
-                b.Parent = grid
-                local stroke = Instance.new("UIStroke")
-                stroke.Thickness = 1
-                stroke.Color = Color3.fromRGB(70, 70, 70)
-                stroke.Parent = b
-                local label = Instance.new("TextLabel")
-                label.BackgroundTransparency = 1
-                label.BorderSizePixel = 0
-                label.AnchorPoint = Vector2.new(0, 1)
-                label.Position = UDim2.new(0, 0, 1, 0)
-                label.Size = UDim2.new(1, 0, 0, 14)
-                label.Font = Enum.Font.Gotham
-                label.TextSize = 9
-                label.TextColor3 = Color3.fromRGB(220, 220, 220)
-                label.TextStrokeTransparency = 0.5
-                label.TextTruncate = Enum.TextTruncate.AtEnd
-                label.Text = caption
-                label.Parent = b
-                return b, stroke
-        end
-        local skin_weapon_grid = make_grid(skin_weapons_sec.holder)
-        local skin_grid = make_grid(skin_list_sec.holder)
-        local skin_weapon_buttons, skin_buttons = {}, {}
-        local function skin_select_weapon(item)
-                skin_item = item
-                for name, pair in skin_weapon_buttons do
-                        pair[2].Color = (name == item) and Library.Theme.accent or Color3.fromRGB(70, 70, 70)
-                end
-                for _, c in skin_grid:GetChildren() do
-                        if c:IsA("ImageButton") then c:Destroy() end
-                end
-                table.clear(skin_buttons)
-                local names = skin_names_of(item, "")
-                skin_name = names[1]
-                for idx, name in names do
-                        local b, stroke = grid_cell(skin_grid, skin_icon(item, name), name, idx)
-                        skin_buttons[name] = {b, stroke}
-                        b.MouseButton1Click:Connect(function()
-                                skin_name = name
-                                for n2, pair in skin_buttons do
-                                        pair[2].Color = (n2 == name) and Library.Theme.accent or Color3.fromRGB(70, 70, 70)
-                                end
-                        end)
-                end
-                local first = skin_buttons[skin_name]
-                if first then first[2].Color = Library.Theme.accent end
-        end
-        local function skin_rebuild_weapons()
-                for _, c in skin_weapon_grid:GetChildren() do
-                        if c:IsA("ImageButton") then c:Destroy() end
-                end
-                table.clear(skin_weapon_buttons)
-                local items = skin_item_names()
-                local idx = 0
-                for _, item in items do
-                        if skin_filter == "" or string.find(string.lower(item), string.lower(skin_filter), 1, true) then
-                                idx = idx + (1)
-                                local b, stroke = grid_cell(skin_weapon_grid, item_icon(item), item, idx)
-                                skin_weapon_buttons[item] = {b, stroke}
-                                b.MouseButton1Click:Connect(function()
-                                        skin_select_weapon(item)
-                                end)
-                        end
-                end
-                if skin_item and not skin_weapon_buttons[skin_item] then skin_item = nil end
-        end
-        skin_list_sec:Textbox({Name = "Search", Value = "", Flag = "skins_search", Callback = function()
-                skin_filter = Library.Flags["skins_search"] or ""
-                skin_rebuild_weapons()
-                if skin_item and skin_weapon_buttons[skin_item] then skin_select_weapon(skin_item) end
-        end})
-        skin_list_sec:Button({Name = "Apply skin", Callback = function()
-                if not skin_item or not skin_name then
-                        Library.Notification("Pick a weapon and a skin", 2.5)
-                        return
-                end
-                skin_choices[skin_item] = skin_name
-                local n = skin_apply(skin_item, skin_name)
-                Library.Flags["skins_saves"] = skin_serialize()
-                Library.Notification("Skin set on " .. n .. " item(s): " .. skin_item, 3)
-        end})
-        skin_list_sec:Button({Name = "Remove skin", Callback = function()
-                if not skin_item then
-                        Library.Notification("Pick a weapon first", 2.5)
-                        return
-                end
-                skin_choices[skin_item] = nil
-                local n = skin_apply(skin_item, "Default")
-                Library.Flags["skins_saves"] = skin_serialize()
-                Library.Notification("Skin cleared on " .. n .. " item(s)", 3)
-        end})
-        skin_rebuild_weapons()
-        cheat.utility.new_heartbeat(function()
-                if not skin_auto then return end
-                local vm = Camera and _FindFirstChildOfClass(Camera, "Model")
-                if vm and vm ~= skin_last_model then
-                        skin_last_model = vm
-                        local it = _FindFirstChild(vm, "Item")
-                        local name = (it and skin_choices[it.Name] and it.Name) or (skin_choices[vm.Name] and vm.Name)
-                        if name then cheat.dressSkin(vm, name, skin_choices[name]) end
-                end
-        end)
-        local skin_attr_tick = 0
-        cheat.utility.new_heartbeat(function()
-                if not skin_auto or os.clock() - skin_attr_tick < 2 then return end
-                skin_attr_tick = os.clock()
-                for item, skin in skin_choices do
-                        local owned = skin_owned(item)
-                        if #owned > 0 then
-                                local need = false
-                                for _, obj in owned do
-                                        if obj:GetAttribute("Skin") ~= skin then need = true break end
-                                end
-                                if need then skin_apply(item, skin) end
-                        end
-                end
-        end)
-        local attach_defaults = {
-                AKMN = {Stock = "StockAKMN", Front = "FrontAKMN", Handle = "HandleAKMN", Magazine = "762x39MAG"},
-                AKM = {Stock = "ImprStockAKM", Handle = "ImprHandleAKM", Magazine = "762x39ImprMAG"},
-                SKS = {Stock = "StockSKS", Front = "FrontSKS"},
-                M4 = {Stock = "StockM4", Front = "FrontM4", Handle = "HandleM4", Magazine = "Mag556"},
-                ADAR15 = {Stock = "StockADAR", Front = "FrontADAR", Magazine = "Mag556"},
-                FAL = {Stock = "StockFAL", Front = "FrontFAL", Handle = "HandleFAL"},
-                AsVal = {Stock = "StockAsVal", Front = "FrontAsVal", Handle = "HandleAsVal", Magazine = "9x39Mag"},
-                SOCOM556 = {Magazine = "Mag556"},
-                SVD = {Stock = "StockSVD", Front = "FrontSVD", Magazine = "762x54Rnd10Mag"},
-                Mosin = {Stock = "DefaultStockMosin", Front = "DefaultFrontMosin"},
-                R700 = {Front = "FrontTimberwolf", Magazine = "MagR700"},
-                TFZ98S = {Magazine = "MagTFZ98"},
-                PPSH41 = {Stock = "StockPPSH41", Magazine = "762x25Rnd71Mag"},
-                VZ61 = {Magazine = "9x18vzMag"},
-                Saiga12 = {Front = "FrontSaiga", Magazine = "SaigaMag5rnd"},
-                IZh81 = {Stock = "StockIZh81", Front = "FrontIZh81"},
-                IZh12 = {Stock = "StockIZh12", Front = "FrontIZh12"},
-                TOZ106 = {Magazine = "MagTOZ106"},
-                Makarov = {Magazine = "9x18MakarovMAG"},
-                GoldenMakarov = {Magazine = "9x18MakarovMAG"},
-                MP443 = {Magazine = "9x19MP443MAG"},
-                TT33 = {Magazine = "762x25TTMAG"},
-                MK23 = {Magazine = "MK23ExtMag"}
-        }
-        local wep_edits = ""
-        local wep_auto, wep_unlock = true, false
-        local wep_weapon, wep_slot, wep_att = nil, nil, nil
-        local wep_slot_dd, wep_att_dd
-        local function wep_display(name)
-                local list = items_list()
-                local it = list and list:FindFirstChild(name)
-                local props = it and it:FindFirstChild("ItemProperties")
-                local disp = props and props:GetAttribute("Name")
-                if type(disp) == "string" and disp ~= "" then return disp end
-                return tostring(name)
-        end
-        local function wep_is_gun(name)
-                local list = items_list()
-                local it = list and list:FindFirstChild(name)
-                local props = it and it:FindFirstChild("ItemProperties")
-                if not props then return true end
-                local t = props:GetAttribute("ItemType")
-                if type(t) ~= "string" or t == "" then return true end
-                return t == "RangedWeapon"
-        end
-        local function wep_gun_names()
-                local models = items_models()
-                local out = {}
-                if models then
-                        for _, m in models:GetChildren() do
-                                if m:FindFirstChild("AttachmentPoints") and wep_is_gun(m.Name) then
-                                        out[#out + 1] = m.Name
-                                end
-                        end
-                end
-                table.sort(out)
-                return out
-        end
-        local function wep_slots(weapon)
-                local models = items_models()
-                local out = {}
-                local seen = {}
-                local m = models and models:FindFirstChild(weapon)
-                local ap = m and m:FindFirstChild("AttachmentPoints")
-                if ap then
-                        for _, s in ap:GetChildren() do
-                                if s.Name ~= "Magazine" and not seen[s.Name] then
-                                        seen[s.Name] = true
-                                        out[#out + 1] = s.Name
-                                end
-                        end
-                end
-                if wep_unlock then
-                        for _, s in {"Front", "Handle", "Stock", "Grip"} do
-                                if not seen[s] then
-                                        seen[s] = true
-                                        out[#out + 1] = s
-                                end
-                        end
-                end
-                -- v23.11: slots that actually hold a fitted attachment on the
-                -- player's own copy of this weapon always appear in the Slot
-                -- dropdown, even when the gun model has no matching
-                -- AttachmentPoints child (GRIPS were the invisible one: wep_unlock
-                -- is false so the static fallback above never ran, and some guns
-                -- list no grip point at all). fitted attachments can be stored as
-                -- children with a Slot attribute or stamped as slot->name
-                -- attributes on the Attachments folder - both are merged here,
-                -- deduped; nothing else changes.
-                local fitted_folder = game:GetService("ReplicatedStorage"):FindFirstChild("Players")
-                local fitted_data = fitted_folder and fitted_folder:FindFirstChild(LocalPlayer.Name)
-                local function scan_fitted_slots(root)
-                        if not root then return end
-                        for _, v in root:GetChildren() do
-                                if v.Name == weapon and v:FindFirstChild("Attachments") then
-                                        local atts = v:FindFirstChild("Attachments")
-                                        for _, a in atts:GetChildren() do
-                                                local s = a:GetAttribute("Slot")
-                                                if type(s) == "string" and s ~= "" and not seen[s] then
-                                                        seen[s] = true
-                                                        out[#out + 1] = s
-                                                end
-                                        end
-                                        for s, _ in atts:GetAttributes() do
-                                                if type(s) == "string" and s ~= "" and not seen[s] then
-                                                        seen[s] = true
-                                                        out[#out + 1] = s
-                                                end
-                                        end
-                                end
-                                local inner = v:FindFirstChild("Inventory")
-                                if inner then scan_fitted_slots(inner) end
-                        end
-                end
-                if weapon then
-                        scan_fitted_slots(fitted_data and fitted_data:FindFirstChild("Inventory"))
-                        scan_fitted_slots(fitted_data and fitted_data:FindFirstChild("Hotbar"))
-                end
-                table.sort(out)
-                return out
-        end
-        local function wep_compat()
-                local list = items_list()
-                local map = {}
-                if list then
-                        for _, it in list:GetChildren() do
-                                local props = it:FindFirstChild("ItemProperties")
-                                local cp = props and props:FindFirstChild("CompatibleParts")
-                                if cp then
-                                        local ok, attrs = pcall(function() return cp:GetAttributes() end)
-                                        if ok and type(attrs) == "table" then
-                                                for att, slot in attrs do
-                                                        if type(slot) == "string" and slot ~= "" and list:FindFirstChild(att) then
-                                                                map[slot] = map[slot] or {}
-                                                                map[slot][att] = true
-                                                        end
-                                                end
-                                        end
-                                end
-                        end
-                end
-                return map
-        end
-        local wep_compat_cache = nil
-        local function wep_options(weapon, slot)
-                if not wep_compat_cache then wep_compat_cache = wep_compat() end
-                local set = {}
-                if wep_compat_cache[slot] then
-                        for att in wep_compat_cache[slot] do set[att] = true end
-                end
-                local def = attach_defaults[weapon] and attach_defaults[weapon][slot]
-                if def then set[def] = true end
-                local guess = items_list() and items_list():FindFirstChild(slot .. weapon)
-                if guess then set[slot .. weapon] = true end
-                -- v23.11: what the player's own copy of this weapon actually has
-                -- fitted in this slot is ALWAYS selectable with its icon, even when
-                -- CompatibleParts does not list it (that was the missing grip: the
-                -- icon grid showed no pictures because the fitted grip never made
-                -- it into the option list). children with a Slot attribute are read
-                -- by name; slot->name attributes on the Attachments folder are read
-                -- too and validated against ItemsList so nothing bogus lands in the
-                -- grid. names are deduped through the set.
-                local opt_list = items_list()
-                local opt_folder = game:GetService("ReplicatedStorage"):FindFirstChild("Players")
-                local opt_data = opt_folder and opt_folder:FindFirstChild(LocalPlayer.Name)
-                local function scan_fitted_atts(root)
-                        if not root then return end
-                        for _, v in root:GetChildren() do
-                                if v.Name == weapon and v:FindFirstChild("Attachments") then
-                                        local atts = v:FindFirstChild("Attachments")
-                                        for _, a in atts:GetChildren() do
-                                                if a:GetAttribute("Slot") == slot and a.Name ~= "" then
-                                                        set[a.Name] = true
-                                                end
-                                        end
-                                        for s, a_name in atts:GetAttributes() do
-                                                if s == slot and type(a_name) == "string" and a_name ~= "" and not set[a_name] then
-                                                        local entry = opt_list and opt_list:FindFirstChild(a_name)
-                                                        if entry then
-                                                                set[a_name] = true
-                                                        end
-                                                end
-                                        end
-                                end
-                                local inner = v:FindFirstChild("Inventory")
-                                if inner then scan_fitted_atts(inner) end
-                        end
-                end
-                scan_fitted_atts(opt_data and opt_data:FindFirstChild("Inventory"))
-                scan_fitted_atts(opt_data and opt_data:FindFirstChild("Hotbar"))
-                local out = {}
-                for att in set do out[#out + 1] = att end
-                table.sort(out)
-                return out
-        end
-        local function wep_owned(name)
-                local out = {}
-                local seen = {}
-                local folder = game:GetService("ReplicatedStorage"):FindFirstChild("Players")
-                local data = folder and folder:FindFirstChild(LocalPlayer.Name)
-                if not data then return out end
-                local function scan(root)
-                        if not root then return end
-                        for _, v in root:GetChildren() do
-                                if not seen[v] and v:FindFirstChild("Attachments") then
-                                        if name == nil or v.Name == name then
-                                                seen[v] = true
-                                                out[#out + 1] = v
-                                        end
-                                end
-                                local inner = v:FindFirstChild("Inventory")
-                                if inner then scan(inner) end
-                        end
-                end
-                scan(data:FindFirstChild("Inventory"))
-                scan(data:FindFirstChild("Hotbar"))
-                return out
-        end
-        local function wep_current(gun, slot)
-                local atts = gun:FindFirstChild("Attachments")
-                if not atts then return nil end
-                for _, a in atts:GetChildren() do
-                        if a:GetAttribute("Slot") == slot then return a.Name end
-                end
-                return nil
-        end
-        local function wep_default(weapon, slot)
-                local d = attach_defaults[weapon] and attach_defaults[weapon][slot]
-                if d then return d end
-                local guess = slot .. weapon
-                if items_list() and items_list():FindFirstChild(guess) then return guess end
-                return nil
-        end
-        local function wep_parse(str)
-                local map = {}
-                for chunk in tostring(str or ""):gmatch("[^;]+") do
-                        local w, s, a = chunk:match("^%s*([^/]+)/([^/]+)/([^/]+)%s*$")
-                        if w and s and a then
-                                map[w] = map[w] or {}
-                                map[w][s] = a
-                        end
-                end
-                return map
-        end
-        local function wep_serialize(map)
-                local out = {}
-                for w, slots in map do
-                        for s, a in slots do out[#out + 1] = w .. "/" .. s .. "/" .. a end
-                end
-                return table.concat(out, ";")
-        end
-        local function wep_stamp(gun, slot, att)
-                local atts = gun:FindFirstChild("Attachments")
-                if not atts then return end
-                local cur = nil
-                for _, a in atts:GetChildren() do
-                        if a:GetAttribute("Slot") == slot then cur = a break end
-                end
-                if not cur then
-                        cur = Instance.new("ObjectValue")
-                        cur.Parent = atts
-                end
-                pcall(function()
-                        cur.Name = att
-                        local list = items_list()
-                        cur.Value = list and list:FindFirstChild(att)
-                        cur:SetAttribute("Slot", slot)
-                        atts:SetAttribute(slot, att)
-                end)
-        end
-        local function wep_apply_all()
-                local map = wep_parse(wep_edits)
-                if not next(map) then return 0 end
-                local n = 0
-                for _, gun in wep_owned(nil) do
-                        local slots = map[gun.Name]
-                        if slots then
-                                for slot, att in slots do
-                                        if att == "-" then
-                                                local atts = gun:FindFirstChild("Attachments")
-                                                local cur = atts and (function()
-                                                        for _, a in atts:GetChildren() do
-                                                                if a:GetAttribute("Slot") == slot then return a end
-                                                        end
-                                                end)()
-                                                if cur then pcall(function() cur:Destroy() end) n = n + (1)end
-                                        else
-                                                wep_stamp(gun, slot, att)
-                                                n = n + (1)
-                                        end
-                                end
-                        end
-                end
-                return n
-        end
-        local function wep_status()
-                if not wep_weapon or not wep_slot then return "pick a weapon and slot" end
-                local map = wep_parse(wep_edits)
-                local edited = map[wep_weapon] and map[wep_weapon][wep_slot]
-                if edited then return "edited: " .. edited end
-                local gun = wep_owned(wep_weapon)[1]
-                local fitted = gun and wep_current(gun, wep_slot)
-                if fitted then return "fitted: " .. fitted end
-                local def = wep_default(wep_weapon, wep_slot)
-                if def then return "default: " .. def end
-                return "empty"
-        end
-        local wep_refresh_slots, wep_refresh_atts
-        local gun_grid = make_grid(guns_sec.holder)
-        local att_grid = make_grid(mods_sec.holder)
-        local gun_buttons, att_buttons = {}, {}
-        wep_refresh_slots = function()
-                local slots = wep_weapon and wep_slots(wep_weapon) or {}
-                wep_slot = slots[1]
-                if wep_slot_dd then
-                        wep_slot_dd.Refresh(slots)
-                        if wep_slot then wep_slot_dd.Set(wep_slot, true) end
-                end
-                wep_refresh_atts()
-        end
-        wep_refresh_atts = function()
-                if not att_grid then return end
-                for _, c in att_grid:GetChildren() do
-                        if c:IsA("ImageButton") then c:Destroy() end
-                end
-                table.clear(att_buttons)
-                wep_att = "Empty"
-                if not (wep_weapon and wep_slot) then return end
-                local opts = wep_options(wep_weapon, wep_slot)
-                local vals = {"Empty"}
-                for _, o in opts do vals[#vals + 1] = o end
-                for idx, name in vals do
-                        local b, stroke = grid_cell(att_grid, name == "Empty" and "" or item_icon(name), name, idx)
-                        att_buttons[name] = {b, stroke}
-                        b.MouseButton1Click:Connect(function()
-                                wep_att = name
-                                for n2, pair in att_buttons do
-                                        pair[2].Color = (n2 == name) and Library.Theme.accent or Color3.fromRGB(70, 70, 70)
-                                end
-                        end)
-                end
-                local first = att_buttons["Empty"]
-                if first then first[2].Color = Library.Theme.accent end
-        end
-        local function wep_select_gun(name)
-                wep_weapon = name
-                wep_compat_cache = nil
-                for n2, pair in gun_buttons do
-                        pair[2].Color = (n2 == name) and Library.Theme.accent or Color3.fromRGB(70, 70, 70)
-                end
-                wep_refresh_slots()
-        end
-        do
-                local guns = wep_gun_names()
-                for idx, name in guns do
-                        local b, stroke = grid_cell(gun_grid, item_icon(name), name, idx)
-                        gun_buttons[name] = {b, stroke}
-                        b.MouseButton1Click:Connect(function()
-                                wep_select_gun(name)
-                        end)
-                end
-        end
-        wep_slot_dd = mods_sec:Dropdown({Name = "Slot", Values = {}, Value = nil, Flag = "wep_slot", Multi = false, Callback = function(value)
-                wep_slot = value
-                wep_refresh_atts()
-        end})
-        mods_sec:Button({Name = "Apply attachment", Callback = function()
-                if not wep_weapon or not wep_slot then
-                        Library.Notification("Pick a weapon and slot", 2.5)
-                        return
-                end
-                local map = wep_parse(wep_edits)
-                map[wep_weapon] = map[wep_weapon] or {}
-                if not wep_att or wep_att == "Empty" then
-                        map[wep_weapon][wep_slot] = "-"
-                else
-                        map[wep_weapon][wep_slot] = wep_att
-                end
-                if not next(map[wep_weapon]) then map[wep_weapon] = nil end
-                wep_edits = wep_serialize(map)
-                Library.Flags["weapon_edits"] = wep_edits
-                local n = wep_apply_all()
-                Library.Notification("Edits: " .. wep_status() .. " (" .. n .. " stamped)", 3)
-        end})
-        mods_sec:Button({Name = "Clear slot", Callback = function()
-                if not wep_weapon or not wep_slot then
-                        Library.Notification("Pick a weapon and slot", 2.5)
-                        return
-                end
-                local map = wep_parse(wep_edits)
-                map[wep_weapon] = map[wep_weapon] or {}
-                map[wep_weapon][wep_slot] = "-"
-                if not next(map[wep_weapon]) then map[wep_weapon] = nil end
-                wep_edits = wep_serialize(map)
-                Library.Flags["weapon_edits"] = wep_edits
-                local n = wep_apply_all()
-                Library.Notification("Slot cleared (" .. n .. " removed)", 3)
-        end})
-        Library.Flags["weapon_edits"] = Library.Flags["weapon_edits"] or ""
-        Library.ConfigFlags["weapon_edits"] = function(v)
-                wep_edits = tostring(v or "")
-                Library.Flags["weapon_edits"] = wep_edits
-                local n = wep_apply_all()
-                
-        end
-        local wep_auto_tick = 0
-        cheat.utility.new_heartbeat(function()
-                if wep_auto and wep_edits ~= "" and os.clock() - wep_auto_tick > 1 then
-                        wep_auto_tick = os.clock()
-                        wep_apply_all()
-                end
-        end)
-end
 
 do
         local Settings = ui.tabs.settings do
@@ -13594,20 +11872,6 @@ do
                         end
                 end
         end
-        local mod_volume_slider = nil
-        local mod_toggle = miscsec:Toggle({Name = "Moderator detector", Value = false, Flag = "misc_moderator_detector", Callback = function(bool)
-                mod_enabled = bool
-                if mod_volume_slider then mod_volume_slider.State(bool) end
-                if bool then
-                        mod_scan()
-                else
-                        table.clear(mod_tracked)
-                end
-        end})
-        mod_volume_slider = miscsec:Slider({Name = "Moderator volume", Min = 0.1, Max = 10, Float = 0.1, Value = 3, Flag = "misc_moderator_volume", Suffix = "", Callback = function(int)
-                mod_volume = int
-        end})
-        mod_volume_slider.State(false)
         local cheater_detector = false
         miscsec:Toggle({Name = "Cheater detector", Value = false, Flag = "cheatwatch_enabled", Callback = function(bool)
                 cheater_detector = bool
@@ -13809,7 +12073,7 @@ do
                 BorderSizePixel = 0,
                 AnchorPoint = Vector2.new(1, 1),
                 Position = UDim2.new(1, -12, 1, -12),
-                Size = UDim2.new(0, 280, 1, -24),
+                Size = UDim2.new(0, 400, 1, -24),
                 Parent = Library.ScreenGuiPopups,
         })
 
@@ -13883,7 +12147,7 @@ do
                         BorderSizePixel = 0,
                         AutomaticSize = Enum.AutomaticSize.Y,
                         Position = UDim2.new(1, 0, 0, 0),
-                        Size = UDim2.new(0, 280, 0, 0),
+                        Size = UDim2.new(0, 400, 0, 0),
                         Parent = holder,
                 }, { BackgroundColor3 = "background" })
 
@@ -13903,20 +12167,20 @@ do
                         RichText = true,
                         Text = text,
                         TextColor3 = Color3.fromRGB(230, 230, 230),
-                        TextSize = 15,
+                        TextSize = 22,
                         TextWrapped = true,
                         TextXAlignment = Enum.TextXAlignment.Left,
                         TextYAlignment = Enum.TextYAlignment.Top,
                         BackgroundTransparency = 1,
-                        Position = UDim2.new(0, 8, 0, 0),
-                        Size = UDim2.new(1, -18, 0, 0),
+                        Position = UDim2.new(0, 12, 0, 0),
+                        Size = UDim2.new(1, -22, 0, 0),
                         AutomaticSize = Enum.AutomaticSize.Y,
                         Parent = card,
                 }, { TextColor3 = "text" })
 
                 Utility.New("UIPadding", {
-                        PaddingTop = UDim.new(0, 6),
-                        PaddingBottom = UDim.new(0, 6),
+                        PaddingTop = UDim.new(0, 10),
+                        PaddingBottom = UDim.new(0, 10),
                         Parent = label,
                 })
 
@@ -14354,7 +12618,7 @@ do
                 do
                         local picture_map = {
                                 Tarmo = { "EastBreakthrough", "ExpandingPt1", "ExpandingPt2", "LeakingTunnelsPt1", "LeakingTunnelsPt2" },
-                                Mihkel = { "BusinessPlan", "InvestmentOpportunity", "4DaysIn", "ExponentialGrowthPt1", "ExponentialGrowthPt2", "Warlord", "CrazyHandfulOfNothin" },
+                                Mihkel = { "BusinessPlan", "InvestmentOpportunity", "4DaysIn", "ExponentialGrowthPt1", "ExponentialGrowthPt2", "Warlord", "CrazyHandfulOfNothin", "ChocolateThiefPt1", "ChocolateThiefPt2" },
                                 Blaze = { "PizzaSinNombre" }
                         }
                         for npc_name, qlist in pairs(picture_map) do
@@ -14362,6 +12626,43 @@ do
                                         learn_quest_npc(qname, npc_name)
                                 end
                         end
+                end
+
+                -- v23.41: the CURRENT weekly picture (the user's quest-feed
+                -- screenshots) as the single reference list for "Quest check"
+                -- and for accept priority: which NPC gives which quest, with
+                -- every key spelling the game might use. the CamelCase
+                -- "Pt1/Pt2" pattern comes from the packet-proven keys
+                -- (OccupationForcesPt2, ChocolateThiefPt2); lowercase-particle
+                -- variants ("4Daysin", "PizzasinNombre", "CrazyHandfulofNothin")
+                -- stay as alternates because the display text keeps them
+                -- lowercase and the server may match either spelling.
+                local known_quest_book = {
+                        { npc = "Mihkel", display = "Crazy Handful of Nothin'", keys = { "CrazyHandfulOfNothin", "CrazyHandfulofNothin", "CrazyHandfulofNothin'", "CrazyHandfulOfNothin'" } },
+                        { npc = "Mihkel", display = "Business Plan", keys = { "BusinessPlan" } },
+                        { npc = "Mihkel", display = "Investment Opportunity", keys = { "InvestmentOpportunity" } },
+                        { npc = "Mihkel", display = "4 Days in", keys = { "4DaysIn", "4Daysin" } },
+                        { npc = "Mihkel", display = "Exponential Growth pt. 1", keys = { "ExponentialGrowthPt1" } },
+                        { npc = "Mihkel", display = "Exponential Growth pt. 2", keys = { "ExponentialGrowthPt2" } },
+                        { npc = "Mihkel", display = "Warlord", keys = { "Warlord" } },
+                        { npc = "Mihkel", display = "Chocolate Thief pt. 2", keys = { "ChocolateThiefPt2" } },
+                        { npc = "Tarmo", display = "East Breakthrough", keys = { "EastBreakthrough" } },
+                        { npc = "Tarmo", display = "Expanding pt. 2", keys = { "ExpandingPt2" } },
+                        { npc = "Tarmo", display = "Leaking Tunnels pt. 2", keys = { "LeakingTunnelsPt2" } },
+                        { npc = "Blaze", display = "Pizza sin Nombre", keys = { "PizzaSinNombre", "PizzasinNombre" } }
+                }
+                -- the same picture as a flat, priority-ordered key list: the
+                -- sweep takes these FIRST and the paced retry loop rotates
+                -- through ALL of them (not just the first four) every cycle
+                local picture_keys = {
+                        "EastBreakthrough", "BusinessPlan", "Warlord", "ChocolateThiefPt2",
+                        "InvestmentOpportunity", "4DaysIn", "ExponentialGrowthPt1",
+                        "ExponentialGrowthPt2", "ExpandingPt2", "LeakingTunnelsPt2",
+                        "PizzaSinNombre", "CrazyHandfulOfNothin"
+                }
+                local picture_key_set = {}
+                for _, pk in ipairs(picture_keys) do
+                        picture_key_set[pk] = true
                 end
 
                 local function mark_confirmed(quest_name)
@@ -14382,12 +12683,126 @@ do
                 local quest_remote = nil
                 local equip_remote = nil
 
-                -- resolve ReplicatedStorage.Remotes.QuestUpdate (+Equip) without blocking the main script
+                -- v23.40: opt-in F9 diagnostics ("Quest debug" toggle in the Auto
+                -- Quest section). every accept path reports one "[moneyblox quest]"
+                -- line through here while the toggle is on; with it off the console
+                -- stays fully silent (the v14 no-noise rule is intact).
+                local quest_debug = false
+                local function qdebug(msg)
+                        if not quest_debug then
+                                return
+                        end
+                        pcall(warn, "[moneyblox quest] " .. tostring(msg))
+                end
+                -- short, safe reprs for the debug lines (never error inside the
+                -- message building - a debug line must not kill an accept path)
+                local function qrepr(v)
+                        local t = type(v)
+                        if t == "string" then
+                                return "'" .. tostring(v) .. "'"
+                        end
+                        return t
+                end
+                local function qpath(r)
+                        if not r then
+                                return "nil"
+                        end
+                        local ok, p = pcall(r.GetFullName, r)
+                        return ok and p or tostring(r)
+                end
+
+                -- v23.40: every quest-named remote found under ReplicatedStorage
+                -- (bounded scan, folders only, max 4000 instances) - used for the
+                -- debug dump and the OnClientEvent feed harvest below
+                local quest_remotes_all = {}
+                local quest_event_hooked = {}
+                local quest_evt_connected = {}
+                local quest_evt_last_fire = {}
+                local hook_quest_events -- forward-declared; assigned after the candidate pool exists below
+                local function collect_quest_named_remote(r)
+                        if r and not quest_event_hooked[r] then
+                                quest_event_hooked[r] = true
+                                table.insert(quest_remotes_all, r)
+                        end
+                end
+                local function scan_quest_named_remotes()
+                        pcall(function()
+                                local stack = { { ReplicatedStorage, 0 } }
+                                local visited = 0
+                                while #stack > 0 and visited < 4000 do
+                                        local pair = table.remove(stack)
+                                        local node, depth = pair[1], pair[2]
+                                        visited = visited + 1
+                                        if visited % 512 == 0 then
+                                                -- v23.41: yield so the bounded scan never holds the main
+                                                -- thread for a whole frame (anti-freeze)
+                                                task.wait()
+                                        end
+                                        for _, c in ipairs(node:GetChildren()) do
+                                                if c:IsA("RemoteFunction") or c:IsA("RemoteEvent") then
+                                                        if string.find(string.lower(c.Name), "quest", 1, true) then
+                                                                collect_quest_named_remote(c)
+                                                        end
+                                                elseif c:IsA("Folder") and depth < 4 then
+                                                        table.insert(stack, { c, depth + 1 })
+                                                end
+                                        end
+                                end
+                        end)
+                end
+
+                -- resolve ReplicatedStorage.Remotes.QuestUpdate (+Equip) without
+                -- blocking the main script.
+                -- v23.40: the old resolver waited ONCE (30s) and then left
+                -- quest_remote nil FOREVER when the game was still loading - the
+                -- accept sweep, the feed retry and the Complete loop all slept in
+                -- total silence. the resolver now re-checks every 15s until the
+                -- remote exists, falls back to one bounded scan for a moved /
+                -- renamed quest remote, and reports through the debug toggle.
                 task.spawn(function()
-                        local remotes = ReplicatedStorage:FindFirstChild("Remotes") or ReplicatedStorage:WaitForChild("Remotes", 30)
-                        if remotes then
-                                quest_remote = remotes:FindFirstChild("QuestUpdate") or remotes:WaitForChild("QuestUpdate", 30)
-                                equip_remote = remotes:FindFirstChild("Equip") or remotes:WaitForChild("Equip", 15)
+                        local scan_fallback_done = false
+                        while not quest_unloaded and quest_remote == nil do
+                                local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+                                if remotes then
+                                        -- fast pickup: WaitForChild returns the moment the remote
+                                        -- replicates, bounded 10s so the loop keeps re-trying
+                                        quest_remote = remotes:FindFirstChild("QuestUpdate") or remotes:WaitForChild("QuestUpdate", 10)
+                                        equip_remote = equip_remote or remotes:FindFirstChild("Equip")
+                                end
+                                if not quest_remote then
+                                        if not scan_fallback_done then
+                                                -- one bounded scan: maybe the remote moved / was renamed
+                                                scan_fallback_done = true
+                                                scan_quest_named_remotes()
+                                                for _, r in ipairs(quest_remotes_all) do
+                                                        qdebug("quest-named remote: " .. qpath(r) .. " (" .. r.ClassName .. ")")
+                                                        if r:IsA("RemoteFunction") and r.Name == "QuestUpdate" then
+                                                                quest_remote = r
+                                                        end
+                                                end
+                                                if quest_remote then
+                                                        qdebug("QuestUpdate resolved via fallback scan: " .. qpath(quest_remote))
+                                                end
+                                        end
+                                        task.wait(3)
+                                end
+                        end
+                        if quest_remote then
+                                collect_quest_named_remote(quest_remote)
+                                qdebug("QuestUpdate ready: " .. qpath(quest_remote))
+                                if hook_quest_events then
+                                        pcall(hook_quest_events)
+                                end
+                                -- the old Equip wait kept, just no longer blocking the
+                                -- resolver: give Equip its own bounded 15s wait
+                                task.spawn(function()
+                                        pcall(function()
+                                                local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+                                                if remotes then
+                                                        equip_remote = equip_remote or remotes:WaitForChild("Equip", 15)
+                                                end
+                                        end)
+                                end)
                         end
                 end)
 
@@ -15116,6 +13531,80 @@ do
                 for _, vname in ipairs(variant_seeds) do
                         add_candidate(vname)
                 end
+                -- v23.40 feed rotation guard: listen to the server's own quest
+                -- pushes (OnClientEvent on every quest-named remote) and harvest
+                -- CamelCase quest keys from the payloads into the candidate pool.
+                -- when the weekly feed picture rotates to quests the hardcoded
+                -- lists do not know, their keys still reach the sweep through the
+                -- ONE-per-enable candidate probe (pool capped at 60, 5-min per-key
+                -- backoff - no new lag). assigned here (after add_candidate and
+                -- schedule_accept_rescan exist) because the resolver above
+                -- forward-declared it - the same pattern the sweep uses.
+                hook_quest_events = function()
+                        for _, r in ipairs(quest_remotes_all) do
+                                if not quest_evt_connected[r] then
+                                        quest_evt_connected[r] = true
+                                        pcall(function()
+                                                r.OnClientEvent:Connect(function(...)
+                                                        -- v23.41: frame-freeze guard. this harvest walks the payload on the
+                                                        -- MAIN thread (OnClientEvent) - a weekly-feed sync payload can carry
+                                                        -- thousands of nodes and the v23.40 walk had no budget, so the game
+                                                        -- froze 1-5s on every big push. now: max 1 harvest per remote per
+                                                        -- 0.5s, then max 400 nodes and 10ms of CPU per payload.
+                                                        local now_h = os.clock()
+                                                        local last_h = quest_evt_last_fire[r]
+                                                        if last_h and now_h - last_h < 0.5 then
+                                                                return
+                                                        end
+                                                        quest_evt_last_fire[r] = now_h
+                                                        local payload_list = { ... }
+                                                        local new_keys = 0
+                                                        local t0 = os.clock()
+                                                        local nodes = 0
+                                                        pcall(function()
+                                                                local function deep(value, depth)
+                                                                        if new_keys >= 15 or depth <= 0 or nodes >= 400 or (type(value) ~= "table" and type(value) ~= "string") then
+                                                                                return
+                                                                        end
+                                                                        nodes = nodes + 1
+                                                                        if nodes % 64 == 0 and os.clock() - t0 > 0.01 then
+                                                                                return
+                                                                        end
+                                                                        if type(value) == "string" then
+                                                                                if string.len(value) >= 4 and string.len(value) <= 30 and string.match(value, "^[A-Za-z][A-Za-z0-9]+$") and not confirmed_set[value] then
+                                                                                        local before = #candidate_list
+                                                                                        add_candidate(value)
+                                                                                        if #candidate_list > before then
+                                                                                                new_keys = new_keys + 1
+                                                                                                qdebug("feed payload candidate: " .. value)
+                                                                                        end
+                                                                                end
+                                                                                return
+                                                                        end
+                                                                        for _, v in pairs(value) do
+                                                                                deep(v, depth - 1)
+                                                                                if new_keys >= 15 or nodes >= 400 then
+                                                                                        return
+                                                                                end
+                                                                        end
+                                                                end
+                                                                for _, payload in ipairs(payload_list) do
+                                                                        deep(payload, 4)
+                                                                end
+                                                        end)
+                                                        if new_keys > 0 then
+                                                                -- the pool grew: one coalesced re-scan probes it
+                                                                schedule_accept_rescan()
+                                                        end
+                                                end)
+                                        end)
+                                end
+                        end
+                end
+                if quest_remote then
+                        -- the resolver may have finished before this assignment existed
+                        pcall(hook_quest_events)
+                end
                 local function harvest_journey_names()
                         local journey = nil
                         pcall(function()
@@ -15147,6 +13636,91 @@ do
                                 end
                         end)
                 end
+                -- ===== v23.34/v23.38 feed quests: pacing + "owned" test =====
+                -- The quests from the NEW quest feed picture (3 Dec) - [Tarmo]
+                -- East Breakthrough, [Mihkel] Business Plan, [Mihkel] Warlord,
+                -- [Mihkel] Chocolate Thief pt. 2 - are farmed by the sweep below
+                -- (they go FIRST) and re-tried by the small feed-only retry loop
+                -- further down while "Auto accept quest" is ON: every
+                -- FEED_RETRY_PAUSE seconds each picture quest we do NOT own yet
+                -- gets ONE paced Activate attempt. owned quests are never touched
+                -- (Activate on an owned/active quest hangs the server), hangs
+                -- still back off, 4 keys max per round -> no lag, and the v16
+                -- "no global accept loop" rule stays intact for every other quest.
+                -- v23.38: "owned" now means the quest object exists AND is Active.
+                -- a replicated object in any other state (offered / completed /
+                -- reset) used to count as owned, so the picture quests were
+                -- never tried.
+                -- v23.40: these three definitions were MOVED UP from the feed
+                -- retry section below. the sweep's body calls feed_owned, and a
+                -- local read BEFORE its declaration point compiles to a nil
+                -- GLOBAL - the v23.38 sweep died silently on its very first
+                -- picture quest ("attempt to call a nil value (global
+                -- 'feed_owned')") and accepted nothing at all. defined above the
+                -- sweep, every caller sees the real local again.
+                local FEED_RETRY_PAUSE = 15
+                -- v23.41: the WHOLE current picture rotates through the paced retry
+                -- (was only the first four): every picture quest we do not own gets
+                -- one paced Activate attempt every FEED_RETRY_PAUSE seconds while
+                -- "Auto accept quest" is on - Mihkel's quests keep getting shots
+                -- instead of a single probe per enable
+                local feed_retry_list = picture_keys
+                local function feed_owned(qname)
+                        local obj, state = quest_state(qname)
+                        if not obj then
+                                return false
+                        end
+                        if state == nil or state == "Active" then
+                                return true
+                        end
+                        return false
+                end
+
+                -- ===== v23.41 "Quest check" (replaces the v23.40 "Quest debug" dump)
+                -- ===== answers ONE question: which of the current picture quests
+                -- did the server NOT give us (which one fell through)? HELD = the
+                -- quest object is replicated for us right now under one of the known
+                -- key spellings; MISSING = no object under any spelling, so the
+                -- accept machinery never landed it (locked / wrong key / rejected).
+                -- the raw quest-folder names are printed too: the folder holds the
+                -- server's REAL key spellings, so a wrong guess shows up immediately.
+                -- F9 only, and only while the "Quest check" toggle is on (the v14
+                -- no-noise rule). defined BEFORE the sweep so the sweep's end hook
+                -- and the auto-accept toggle see the local (never a nil global).
+                local function run_quest_check(context)
+                        local folder = find_quests_folder()
+                        local folder_names, folder_set = {}, {}
+                        if folder then
+                                for _, k in ipairs(folder:GetChildren()) do
+                                        if k and k.Name and k.Name ~= "" then
+                                                table.insert(folder_names, k.Name)
+                                                folder_set[k.Name] = true
+                                        end
+                                end
+                        end
+                        local held, missing = {}, {}
+                        for _, entry in ipairs(known_quest_book) do
+                                local owned_key = nil
+                                for _, key in ipairs(entry.keys) do
+                                        if folder_set[key] or get_quest_object(key) or accepted_set[key] then
+                                                owned_key = key
+                                                break
+                                        end
+                                end
+                                local tag = "[" .. entry.npc .. "] " .. entry.display
+                                if owned_key then
+                                        table.insert(held, tag .. " (" .. owned_key .. ")")
+                                else
+                                        table.insert(missing, tag .. " (" .. table.concat(entry.keys, "/") .. ")")
+                                end
+                        end
+                        qdebug("=== quest check (" .. tostring(context) .. ") ===")
+                        qdebug("quest folder (" .. #folder_names .. "): " .. (#folder_names > 0 and table.concat(folder_names, ", ") or "NOT FOUND - Status.Journey.Quests missing"))
+                        qdebug("HELD " .. #held .. "/" .. #known_quest_book .. ": " .. (#held > 0 and table.concat(held, "  |  ") or "-"))
+                        qdebug("MISSING " .. #missing .. "/" .. #known_quest_book .. ": " .. (#missing > 0 and table.concat(missing, "  |  ") or "-"))
+                        qdebug("=== end quest check ===")
+                end
+
                 -- ===== v16 ONE-TIME ACCEPT SWEEP (no accept loop) =====
                 -- Runs ONCE every time "Auto accept quest" is switched on:
                 --   1. every confirmed quest that we do not own yet gets one
@@ -15171,55 +13745,93 @@ do
                         local mygen = sweep_gen
                         task.spawn(function()
                                 pcall(function()
+                                        qdebug("sweep start (gen " .. mygen .. "), remote " .. qpath(quest_remote))
                                         -- refresh the candidate pool once (quest book names)
                                         harvest_journey_names()
                                         -- 1) every confirmed quest: accept the ones we do not own yet
-                                        for _, quest_name in ipairs(get_quest_names()) do
+                                        -- v23.38: the 4 picture quests go FIRST
+                                        local ordered_names, seen_names = {}, {}
+                                        for _, fq in ipairs(picture_keys) do
+                                                seen_names[fq] = true
+                                                table.insert(ordered_names, fq)
+                                        end
+                                        for _, nm in ipairs(get_quest_names()) do
+                                                if not seen_names[nm] then
+                                                        table.insert(ordered_names, nm)
+                                                end
+                                        end
+                                        for _, quest_name in ipairs(ordered_names) do
                                                 if quest_unloaded or not auto_accept or mygen ~= sweep_gen then
                                                         break
                                                 end
-                                                if not is_skipped("Activate", quest_name) and not should_skip("Activate", quest_name)
-                                                        and not get_quest_object(quest_name) then
-                                                        local ok, result = invoke_quest("Activate", quest_name, 3)
-                                                        if activate_ok(ok, result) then
-                                                                accepted_set[quest_name] = true
-                                                                hang_fails[quest_name] = nil
-                                                                learn_npc_from_object(quest_name, result)
-                                                                send_equip()
-                                                        elseif not ok then
-                                                                if get_quest_object(quest_name) then
-                                                                        -- accepted, the answer was just lost
-                                                                        accepted_set[quest_name] = true
-                                                                else
-                                                                        hang_fails[quest_name] = (hang_fails[quest_name] or 0) + 1
-                                                                end
-                                                                set_backoff("Activate", quest_name, hang_fails[quest_name])
+                                                -- v23.40: every attempt is isolated - one bad attempt
+                                                -- logs and moves on instead of aborting the whole sweep
+                                                -- (that is exactly how the v23.38 feed_owned crash ate it)
+                                                pcall(function()
+                                                        local feed_q = picture_key_set[quest_name] == true
+                                                        local owned_now
+                                                        if feed_q then
+                                                                owned_now = feed_owned(quest_name)
+                                                        else
+                                                                owned_now = get_quest_object(quest_name) ~= nil
                                                         end
-                                                        task.wait(0.15)
-                                                end
+                                                        if (feed_q or not is_skipped("Activate", quest_name)) and not should_skip("Activate", quest_name)
+                                                                and not owned_now then
+                                                                local ok, result = invoke_quest("Activate", quest_name, feed_q and 8 or 3)
+                                                                qdebug("sweep Activate " .. quest_name .. (feed_q and " [feed]" or "") .. " -> " .. (ok == true and ("ok " .. qrepr(result)) or ("FAILED " .. qrepr(result))))
+                                                                if activate_ok(ok, result) then
+                                                                        accepted_set[quest_name] = true
+                                                                        hang_fails[quest_name] = nil
+                                                                        learn_npc_from_object(quest_name, result)
+                                                                        send_equip()
+                                                                elseif not ok then
+                                                                        if get_quest_object(quest_name) then
+                                                                                -- accepted, the answer was just lost
+                                                                                accepted_set[quest_name] = true
+                                                                        else
+                                                                                hang_fails[quest_name] = (hang_fails[quest_name] or 0) + 1
+                                                                        end
+                                                                        set_backoff("Activate", quest_name, hang_fails[quest_name])
+                                                                end
+                                                                task.wait(0.15)
+                                                        elseif feed_q and owned_now then
+                                                                qdebug("sweep skip " .. quest_name .. ": already owned")
+                                                        end
+                                                end)
                                         end
                                         -- 2) NPC names + spelling variants: one probe each
                                         for _, cname in ipairs(candidate_list) do
                                                 if quest_unloaded or not auto_accept or mygen ~= sweep_gen then
                                                         break
                                                 end
-                                                if not confirmed_set[cname] and not get_quest_object(cname) then
-                                                        local until_t = candidate_backoff[cname]
-                                                        if until_t == nil or os.clock() >= until_t then
-                                                                local ok, result = invoke_quest("Activate", cname, 4)
-                                                                if activate_ok(ok, result) then
-                                                                        mark_confirmed(cname)
-                                                                        accepted_set[cname] = true
-                                                                        learn_npc_from_object(cname, result)
-                                                                        send_equip()
-                                                                else
-                                                                        -- locked / wrong guess / hang: leave it alone for 5 min
-                                                                        candidate_backoff[cname] = os.clock() + 300
+                                                pcall(function()
+                                                        if not confirmed_set[cname] and not get_quest_object(cname) then
+                                                                local until_t = candidate_backoff[cname]
+                                                                if until_t == nil or os.clock() >= until_t then
+                                                                        local ok, result = invoke_quest("Activate", cname, 4)
+                                                                        qdebug("sweep probe " .. cname .. " -> " .. (ok == true and ("ok " .. qrepr(result)) or ("FAILED " .. qrepr(result))))
+                                                                        if activate_ok(ok, result) then
+                                                                                mark_confirmed(cname)
+                                                                                accepted_set[cname] = true
+                                                                                learn_npc_from_object(cname, result)
+                                                                                send_equip()
+                                                                        else
+                                                                                -- locked / wrong guess / hang: leave it alone for 5 min
+                                                                                candidate_backoff[cname] = os.clock() + 300
+                                                                        end
+                                                                        task.wait(0.15)
                                                                 end
-                                                                task.wait(0.15)
                                                         end
-                                                end
+                                                end)
                                         end
+                                        qdebug("sweep end (gen " .. mygen .. ")")
+                                        -- v23.41: with "Quest check" on, report once the sweep settles -
+                                        -- which picture quests are HELD and which are still MISSING
+                                        task.delay(6, function()
+                                                if quest_debug and auto_accept and not quest_unloaded then
+                                                        pcall(run_quest_check, "after sweep gen " .. mygen)
+                                                end
+                                        end)
                                 end)
                         end)
                 end
@@ -15480,15 +14092,118 @@ do
                 --     "Auto accept quest" toggle fires), so quests that
                 --     unlocked elsewhere are picked up without touching
                 --     the toggle.
+                -- v23.40: FEED_RETRY_PAUSE / feed_retry_list / feed_owned now live
+                -- ABOVE the accept sweep (see the feed block there): the v23.38
+                -- sweep called feed_owned ~370 lines before its local declaration,
+                -- which resolves to a nil GLOBAL and crashed the whole sweep on
+                -- the first picture quest (silent pcall death = "never accepts").
+                -- the retry loop below keeps its exact previous behaviour and
+                -- timing (15s cadence, 8s timeout, 20s hang backoff).
+                task.spawn(function()
+                        while not quest_unloaded do
+                                task.wait(FEED_RETRY_PAUSE)
+                                if quest_unloaded or not auto_accept or not quest_remote then
+                                        -- toggle off / remote missing: sleep on, send nothing
+                                else
+                                        for _, qname in ipairs(feed_retry_list) do
+                                                if quest_unloaded or not auto_accept then
+                                                        break
+                                                end
+                                                -- try ONLY quests we do not own: Activate on an
+                                                -- owned / already-active quest hangs the server
+                                                -- v23.38: no long backoff for the picture quests (a
+                                                -- 120s/600s pause made them effectively never retry)
+                                                if not feed_owned(qname) and not (skip_until["Activate:" .. qname] and os.clock() < skip_until["Activate:" .. qname]) then
+                                                        local ok, result = invoke_quest("Activate", qname, 8)
+                                                        qdebug("feed retry " .. qname .. " -> " .. (ok == true and ("ok " .. qrepr(result)) or ("FAILED " .. qrepr(result))))
+                                                        if activate_ok(ok, result) then
+                                                                mark_confirmed(qname)
+                                                                accepted_set[qname] = true
+                                                                hang_fails[qname] = nil
+                                                                learn_npc_from_object(qname, result)
+                                                                send_equip()
+                                                        elseif not ok then
+                                                                if get_quest_object(qname) then
+                                                                        -- accepted, the answer was just lost
+                                                                        accepted_set[qname] = true
+                                                                else
+                                                                        -- hang with no object: locked / wrong
+                                                                        -- key -> back off like every other
+                                                                        -- Activate attempt
+                                                                        skip_until["Activate:" .. qname] = os.clock() + 20
+                                                                end
+                                                        end
+                                                        task.wait(0.3)
+                                                end
+                                        end
+                                end
+                        end
+                end)
+
                 ui.sections.quest_main:Toggle({Name = "Auto accept quest", Value = false, Flag = "quest_auto_accept", Callback = function(bool)
                         auto_accept = bool
                         if bool then
-                                -- v16: one full accept sweep per enable, no accept loop
-                                run_initial_accept_sweep()
+                                -- v23.34: switching ON means "try the picture quests now" -
+                                -- forget their old Activate rejections/hangs so this enable
+                                -- gets a clean shot at them
+                                for _, qname in ipairs(feed_retry_list) do
+                                        skip_until["Activate:" .. qname] = nil
+                                end
+                                -- v16: one full accept sweep per enable, no accept loop.
+                                -- v23.34: the sweep used to silently do NOTHING when the
+                                -- QuestUpdate remote had not replicated yet (toggle flipped
+                                -- right after joining) and never came back - wait for the
+                                -- remote first (max 30s), then sweep
+                                task.spawn(function()
+                                        local t0 = os.clock()
+                                        while not quest_remote and not quest_unloaded and auto_accept and os.clock() - t0 < 30 do
+                                                task.wait(0.25)
+                                        end
+                                        -- v23.40: never give up silently - if the remote is
+                                        -- still missing after 30s, keep waiting and fire the
+                                        -- sweep the moment it appears (the resolver retries
+                                        -- every 15s until then)
+                                        if not quest_remote and auto_accept and not quest_unloaded then
+                                                qdebug("auto accept ON, QuestUpdate still missing 30s after enable - waiting for it")
+                                                while not quest_remote and not quest_unloaded and auto_accept do
+                                                        task.wait(2)
+                                                end
+                                                if quest_remote and auto_accept and not quest_unloaded then
+                                                        qdebug("QuestUpdate appeared late - sweeping now")
+                                                end
+                                        end
+                                        if quest_remote and auto_accept and not quest_unloaded then
+                                                run_initial_accept_sweep()
+                                                -- v23.41: check-on-enable - with Quest check on, an immediate
+                                                -- snapshot fires next to the sweep; the sweep reports again
+                                                -- once it settles (see the sweep end hook below)
+                                                if quest_debug then
+                                                        task.spawn(function()
+                                                                pcall(run_quest_check, "auto accept enabled")
+                                                        end)
+                                                end
+                                        end
+                                end)
                         end
                 end})
                 ui.sections.quest_main:Toggle({Name = "Auto complete quest", Value = false, Flag = "quest_auto_complete", Callback = function(bool)
                         auto_complete = bool
+                end})
+                -- v23.40: opt-in F9 diagnostics for the whole accept machinery.
+                -- prints a status dump right away plus one "[moneyblox quest]"
+                -- line per accept attempt / feed payload; OFF keeps the console
+                -- fully silent (the v14 no-noise rule). new flag quest_debug -
+                -- configs saved by older builds simply ignore it.
+                ui.sections.quest_main:Toggle({Name = "Quest check", Value = false, Flag = "quest_debug", Callback = function(bool)
+                        quest_debug = bool
+                        if bool then
+                                -- v23.41: the old one-shot debug dump is gone - turning the toggle
+                                -- on now prints the missing-quests audit instead (same flag, so
+                                -- configs saved by older builds keep working)
+                                task.spawn(function()
+                                        pcall(run_quest_check, "toggle ON")
+                                end)
+                        end
                 end})
                 -- v19: press -> count the required items of every owned
                 -- hand-over quest in the real containers; the moment one
@@ -15550,6 +14265,1225 @@ do
                         Library.Unload()
                 end
         })
+end
+-- ======================================================================
+-- v23.29 round 2 late block (per request): the pin.reta V2 "INVENTORY"
+-- tab becomes its own subtab under Visuals, the moneyblox "Inventory
+-- viewer" (target inventory text + the ATTACHMENT icon grid) comes back
+-- inside it, and the v23.18 "Knife skin swapper" is restored (re-inserted
+-- into the v23.18 late block below). "Remove animations" + "Force render
+-- all players (3k max)" USED to land in Misc > Main > Misc here - round 4
+-- moved them: Remove animations -> Misc > Anti-aim, Force render ->
+-- Visuals > Player ESP.
+-- ======================================================================
+do
+        ------------------------------------------------------------------
+        -- INVENTORY subtab (the pin.reta V2 INVENTORY tab, ported per
+        -- request + the picture): Inventory Checker / Show Full Inventory /
+        -- Show Inventory Value / Inventory Check Corpse / Enable Dragging
+        -- + the Icon Scale slider + the hidden X/Y Position sliders (back
+        -- in round 5 - the viewer starts at the screenshot's 1576/0 and is
+        -- still positioned by dragging too)
+        -- + the Appearance group (Custom Colors + Background / Border /
+        -- Accent / Glow color pickers + Glow Intensity). the original's
+        -- "Spacing" + "Refresh Delay" sliders are HIDDEN from the ui per
+        -- request (the grid keeps its fixed 8px padding / 88px cards and
+        -- the refresh loop keeps the 0.1s default).
+        ------------------------------------------------------------------
+        local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+        ui.subtabs.inventory = ui.tabs.inventory:SubTab({Name = "INVENTORY"})
+        local invmain = ui.subtabs.inventory:Section({Name = "INVENTORY", Side = "Left"})
+
+        local inv_sets = {
+                enabled = false,
+                full = false,
+                value = false,
+                corpse = false,
+                drag = true,
+                x = 1576,
+                y = 0,
+                scale = 1,
+                spacing = 1,
+                delay = 0.1,
+                custom = false,
+                -- round 6/7: the checker's fixed FOV-style circle (see
+                -- the driver loop below) - drawn at the middle of the
+                -- screen, never follows the mouse, size 1-360 px.
+                -- round 7: "circle" only shows/hides the drawing; the
+                -- zone (circle_size) bounds every target pick either way
+                circle = false,
+                circle_size = 120,
+        }
+        local inv_colors = {
+                bg = Color3.fromRGB(15, 15, 15),
+                border = Color3.fromRGB(45, 45, 45),
+                accent = Color3.fromRGB(120, 110, 180),
+                glow = Color3.fromRGB(120, 110, 180),
+                circle = Color3.fromRGB(255, 255, 255),
+        }
+
+        -- the moneyblox menu has no theme-color service; the fixed fallbacks
+        -- below are the same palette the pin.reta build falls back to
+        local function ui_theme_color(_name, fallback)
+                return fallback
+        end
+
+        -- round 4: selectable on/off keybind - pick any key in the menu and
+        -- one press flips the Inventory Checker (the same Flip mechanism as
+        -- "Auto loot gun": the keybind drives the real toggle below).
+        invmain:Toggle({Name = "Inventory Checker", Value = false, Flag = "inventoryviewer", Callback = function(bool)
+                inv_sets.enabled = bool
+        end}):Keybind({Name = "Inventory Checker", Mode = "Toggle", Modes = {"Toggle"}, Value = false, Flag = "inventoryviewer_keybind", Flip = "inventoryviewer"})
+        invmain:Toggle({Name = "Show Full Inventory", Value = false, Flag = "inventoryviewer_full", Callback = function(bool)
+                inv_sets.full = bool
+        end})
+        invmain:Toggle({Name = "Show Inventory Value", Value = false, Flag = "inventoryviewer_value", Callback = function(bool)
+                inv_sets.value = bool
+        end})
+        invmain:Toggle({Name = "Inventory Check Corpse", Value = false, Flag = "inventoryviewer_corpse", Callback = function(bool)
+                inv_sets.corpse = bool
+        end})
+        inv_sets.drag = true -- dragging stays on (the "Enable Dragging" toggle was removed)
+        -- round 6 -> round 7: the checker's own FOV-style circle. the
+        -- drawing is a fixed circle at the MIDDLE of the screen - it never
+        -- follows the mouse (the aimbot "Aimbot fov" circle keeps its own
+        -- mouse-following behaviour). round 7: "Inventory Circle" is the
+        -- VISUAL toggle only - flipping it off hides the drawing but the
+        -- working stays: the fixed screen-center zone ("Circle Size",
+        -- 1-360 px) keeps bounding every target pick, so the viewer never
+        -- jumps around with the mouse either way. because the zone keeps
+        -- reading "Circle Size" with the drawing hidden, the slider is
+        -- ALWAYS visible now; only the color picker still hides with the
+        -- toggle (it would paint a circle that is not on screen).
+        local inv_circle_size_slider, inv_circle_picker = nil, nil
+        invmain:Toggle({Name = "Show fov Inventory", Value = false, Flag = "inventoryviewer_circle", Callback = function(bool)
+                inv_sets.circle = bool
+                local vis = bool and true or false
+                if inv_circle_picker then inv_circle_picker.State(vis) end
+        end})
+        inv_circle_size_slider = invmain:Slider({Name = "Circle Size", Min = 1, Max = 360, Float = 1, Value = 120, Flag = "inventoryviewer_circle_size", Suffix = "px", Callback = function(num)
+                inv_sets.circle_size = math.floor(num)
+        end})
+        inv_circle_picker = invmain:Colorpicker({Name = "Circle Color", Value = Color3.new(1, 1, 1), Usealpha = false, Flag = "inventoryviewer_circle_color", Callback = function(color)
+                inv_colors.circle = color.c
+        end})
+        inv_circle_picker.State(false)
+        -- round 5: the "X Position" / "Y Position" sliders are BACK but
+        -- hidden from the ui (per request) - the viewer starts at the
+        -- user's screenshot position (1576/0); dragging still stores the
+        -- position straight into inv_sets.x/y (inventory:update() applies
+        -- it) and saved configs keep loading into the hidden sliders.
+        local inv_x_slider; inv_x_slider = invmain:Slider({Name = "X Position", Min = 0, Max = 2000, Float = 1, Value = 1576, Flag = "inventoryviewer_x", Callback = function(num)
+                inv_sets.x = math.floor(num)
+        end})
+        inv_x_slider.State(false)
+        local inv_y_slider; inv_y_slider = invmain:Slider({Name = "Y Position", Min = 0, Max = 2000, Float = 1, Value = 0, Flag = "inventoryviewer_y", Callback = function(num)
+                inv_sets.y = math.floor(num)
+        end})
+        inv_y_slider.State(false)
+        inv_sets.scale = 0.65 -- Icon Scale runs in the background at 0.65 (no ui control)
+        invmain:Label({Text = "Appearance"})
+        invmain:Toggle({Name = "Custom Colors", Value = false, Flag = "inv_custom_colors", Callback = function(bool)
+                inv_sets.custom = bool
+        end})
+
+        ------------------------------------------------------------------
+        -- the "INVENTORY VIEWER" window (the pin.reta V2 EliteInventory
+        -- ScreenGui, ported): shows the silent-aim target, else the nearest
+        -- player on screen, else corpses (with "Inventory Check Corpse") as
+        -- icon cards + the item value sum. draggable when "Enable Dragging"
+        -- is on; dragging writes the position straight into inv_sets.x/y.
+        ------------------------------------------------------------------
+        local inv_gui = Instance.new("ScreenGui", game:GetService("CoreGui"))
+        inv_gui.Name = "EliteInventory"
+        inv_gui.Enabled = false
+        inv_gui.DisplayOrder = 999
+
+        local MainFrame = Instance.new("Frame", inv_gui)
+        MainFrame.BackgroundColor3 = Color3.fromRGB(13, 17, 23)
+        MainFrame.BorderSizePixel = 2
+        MainFrame.BorderColor3 = Color3.fromRGB(40, 50, 70)
+        MainFrame.Size = UDim2.new(0, 410, 0, 800)
+        MainFrame.Position = UDim2.new(0, inv_sets.x, 0, inv_sets.y)
+
+        local MainScale = Instance.new("UIScale", MainFrame)
+        MainScale.Name = "MainScale"
+
+        local TopHeader = Instance.new("TextLabel", MainFrame)
+        TopHeader.BackgroundTransparency = 1
+        TopHeader.Position = UDim2.new(0, 15, 0, 15)
+        TopHeader.Size = UDim2.new(1, -30, 0, 20)
+        TopHeader.Font = Enum.Font.Arcade
+        TopHeader.TextSize = 18
+        TopHeader.TextColor3 = Color3.fromRGB(220, 230, 255)
+        TopHeader.TextXAlignment = Enum.TextXAlignment.Left
+        TopHeader.Text = "INVENTORY VIEWER"
+
+        local TargetNameHeader = Instance.new("TextLabel", MainFrame)
+        TargetNameHeader.BackgroundTransparency = 1
+        TargetNameHeader.Position = UDim2.new(0, 15, 0, 40)
+        TargetNameHeader.Size = UDim2.new(1, -30, 0, 20)
+        TargetNameHeader.Font = Enum.Font.Arcade
+        TargetNameHeader.TextSize = 16
+        TargetNameHeader.TextColor3 = Color3.fromRGB(150, 160, 180)
+        TargetNameHeader.TextXAlignment = Enum.TextXAlignment.Left
+        TargetNameHeader.Text = ""
+
+        local Divider = Instance.new("Frame", MainFrame)
+        Divider.BackgroundColor3 = Color3.fromRGB(25, 30, 45)
+        Divider.BorderSizePixel = 0
+        Divider.Position = UDim2.new(0, 15, 0, 70)
+        Divider.Size = UDim2.new(1, -30, 0, 2)
+
+        local SubHeader = Instance.new("TextLabel", MainFrame)
+        SubHeader.BackgroundTransparency = 1
+        SubHeader.Position = UDim2.new(0, 15, 0, 80)
+        SubHeader.Size = UDim2.new(1, -30, 0, 20)
+        SubHeader.Font = Enum.Font.Arcade
+        SubHeader.TextSize = 16
+        SubHeader.TextColor3 = Color3.fromRGB(220, 230, 255)
+        SubHeader.TextXAlignment = Enum.TextXAlignment.Left
+        SubHeader.Text = "ITEMS"
+
+        local GridContainer = Instance.new("ScrollingFrame", MainFrame)
+        GridContainer.BackgroundTransparency = 1
+        GridContainer.Position = UDim2.new(0, 15, 0, 110)
+        GridContainer.Size = UDim2.new(1, -30, 1, -120)
+        GridContainer.CanvasSize = UDim2.new(0, 0, 0, 0)
+        GridContainer.ScrollBarThickness = 4
+        GridContainer.BorderSizePixel = 0
+
+        local GridLayout = Instance.new("UIGridLayout", GridContainer)
+        GridLayout.CellSize = UDim2.new(0, 88, 0, 88)
+        GridLayout.CellPadding = UDim2.new(0, 8, 0, 8)
+        GridLayout.SortOrder = Enum.SortOrder.LayoutOrder
+
+        local is_dragging = false
+        local drag_offset = Vector2.new(0, 0)
+
+        MainFrame.InputBegan:Connect(function(input)
+                if inv_sets.drag and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
+                        is_dragging = true
+                        drag_offset = input.Position - Vector3.new(MainFrame.AbsolutePosition.X, MainFrame.AbsolutePosition.Y, 0)
+                end
+        end)
+
+        UserInputService.InputChanged:Connect(function(input)
+                if is_dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+                        local new_pos = input.Position - drag_offset
+                        -- store the dragged position directly
+                        -- (inventory:update() applies it)
+                        inv_sets.x = math.floor(new_pos.X)
+                        inv_sets.y = math.floor(new_pos.Y)
+                        MainFrame.Position = UDim2.new(0, inv_sets.x, 0, inv_sets.y)
+                end
+        end)
+
+        UserInputService.InputEnded:Connect(function(input)
+                if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                        is_dragging = false
+                end
+        end)
+
+        local inventory = {}
+        function inventory:refresh() end
+        local LastTargetInventory = nil
+
+        local function formatMoney(amount)
+                local formatted = tostring(amount)
+                local replacements
+                while true do
+                        formatted, replacements = string.gsub(formatted, "^(-?%d+)(%d%d%d)", '%1,%2')
+                        if replacements == 0 then break end
+                end
+                return formatted
+        end
+
+        local last_inv_viewer_update = 0
+        function inventory:update(__obj)
+                if not __obj then
+                        inv_gui.Enabled = false
+                        return
+                end
+                inv_gui.Enabled = inv_sets.enabled
+                MainFrame.Position = UDim2.new(0, inv_sets.x, 0, inv_sets.y)
+                local scale_obj = MainFrame:FindFirstChild("MainScale")
+                if scale_obj then scale_obj.Scale = inv_sets.scale end
+
+                local now = os.clock()
+                if LastTargetInventory == __obj and (now - last_inv_viewer_update < 0.1) then
+                        return
+                end
+                last_inv_viewer_update = now
+
+                local inv = __obj:FindFirstChild("Inventory")
+                if not inv then
+                        local rp = ReplicatedStorage:FindFirstChild("Players")
+                        local rpp = rp and rp:FindFirstChild(__obj.Name)
+                        inv = rpp and rpp:FindFirstChild("Inventory")
+                end
+
+                -- Dynamically resolve colors (custom colors when toggled, else
+                -- the fixed dark palette the pin.reta build falls back to)
+                local use_custom = inv_sets.custom
+                local inv_bg = use_custom and inv_colors.bg or ui_theme_color("Dark Background", Color3.fromRGB(20, 20, 20))
+                local inv_border = use_custom and inv_colors.border or ui_theme_color("Outline", Color3.fromRGB(10, 10, 10))
+                local inv_accent = use_custom and inv_colors.accent or ui_theme_color("Accent", Color3.fromRGB(140, 135, 180))
+                local inv_card_bg = use_custom and inv_colors.bg or ui_theme_color("Lighter Background", Color3.fromRGB(30, 30, 30))
+                local inv_card_border = use_custom and inv_colors.border or ui_theme_color("Light Inline", Color3.fromRGB(45, 45, 45))
+                local inv_text = ui_theme_color("Light Text", Color3.fromRGB(220, 230, 255))
+                local inv_dark_text = ui_theme_color("Dark Text", Color3.fromRGB(150, 160, 180))
+
+                MainFrame.BackgroundColor3 = inv_bg
+                MainFrame.BorderColor3 = inv_border
+                TopHeader.TextColor3 = inv_text
+                TargetNameHeader.TextColor3 = inv_accent
+                Divider.BackgroundColor3 = inv_accent
+                SubHeader.TextColor3 = inv_text
+
+                if inv or not (LastTargetInventory == __obj) then
+                        local existing_cards = {}
+                        for _, child in pairs(GridContainer:GetChildren()) do
+                                if child:IsA("Frame") then
+                                        child.Visible = false
+                                        child.BackgroundColor3 = inv_card_bg
+                                        child.BorderColor3 = inv_card_border
+                                        local lbl = child:FindFirstChildOfClass("TextLabel")
+                                        if lbl then lbl.TextColor3 = inv_text end
+                                        table.insert(existing_cards, child)
+                                end
+                        end
+
+                        local ItemsList = ReplicatedStorage:FindFirstChild("ItemsList")
+                        local itemCount = 0
+                        local val = 0
+
+                        if inv and ItemsList then
+                                local function process_item(item_folder, hidden)
+                                        local n = string.lower(item_folder.Name)
+                                        if n:find("dagr") or n:find("keychain") or n:find("map") or n:find("lighter") or n:find("radio") or n:find("compass") or n:find("pathfinder") or n:find("dv%-2") or n:find("dv2") then return end
+
+                                        local item_ref = ItemsList:FindFirstChild(item_folder.Name)
+                                        if item_ref and item_ref:FindFirstChild("ItemProperties") and item_ref:FindFirstChild("ItemProperties"):FindFirstChild("ItemIcon") then
+                                                local itype = item_ref.ItemProperties:GetAttribute("ItemType")
+                                                if itype == "Melee" or itype == "MeleeWeapon" then return end
+
+                                                if item_folder.Name ~= "Rubles" then
+                                                        local price = item_ref.ItemProperties:GetAttribute("Price") or 1
+                                                        if price >= 10 then
+                                                                local itype2 = item_ref.ItemProperties:GetAttribute("ItemType")
+                                                                if itype2 == "Extra" then price = price * 0.4
+                                                                elseif itype2 == "Ammo" then price = price * (item_folder:GetAttribute("Amount") or 1) * 0.7
+                                                                elseif itype2 == "Clothing" then price = price * 0.35
+                                                                elseif itype2 == "Medical" then price = price * 0.75
+                                                                elseif itype2 == "Barter" then price = price * 0.4 end
+                                                        end
+                                                        val = val + price
+                                                else
+                                                        val = val + (item_folder:GetAttribute("Amount") or 1)
+                                                end
+
+                                                if hidden then return end
+
+                                                itemCount = itemCount + 1
+
+                                                local card = existing_cards[itemCount]
+                                                if not card then
+                                                        card = Instance.new("Frame", GridContainer)
+                                                        card.BackgroundColor3 = inv_card_bg
+                                                        card.BorderSizePixel = 1
+                                                        card.BorderColor3 = inv_card_border
+
+                                                        local icon = Instance.new("ImageLabel", card)
+                                                        icon.BackgroundTransparency = 1
+                                                        icon.Size = UDim2.new(0.8, 0, 0.8, 0)
+                                                        icon.Position = UDim2.new(0.1, 0, 0.05, 0)
+                                                        icon.ScaleType = Enum.ScaleType.Fit
+
+                                                        local label = Instance.new("TextLabel", card)
+                                                        label.BackgroundTransparency = 1
+                                                        label.Position = UDim2.new(0, 5, 1, -15)
+                                                        label.Size = UDim2.new(1, -10, 0, 15)
+                                                        label.Font = Enum.Font.Arcade
+                                                        label.TextSize = 12
+                                                        label.TextColor3 = inv_text
+                                                        label.TextXAlignment = Enum.TextXAlignment.Left
+                                                else
+                                                        card.BackgroundColor3 = inv_card_bg
+                                                        card.BorderColor3 = inv_card_border
+                                                        local lbl = card:FindFirstChildOfClass("TextLabel")
+                                                        if lbl then lbl.TextColor3 = inv_text end
+                                                end
+
+                                                card.LayoutOrder = itemCount
+                                                card.Visible = true
+                                                card:FindFirstChildOfClass("ImageLabel").Image = item_ref.ItemProperties.ItemIcon.Image
+
+                                                local itemName = item_folder.Name:upper()
+                                                if #itemName > 12 then itemName = itemName:sub(1, 10) .. "..." end
+                                                card:FindFirstChildOfClass("TextLabel").Text = itemName
+                                        end
+                                end
+
+                                -- guns first: pass 1 lists the weapon slots (ItemBack1 / ItemBack2 / ItemHip1),
+                                -- pass 2 lists everything else
+                                local gun_slot_names = { ItemBack1 = true, ItemBack2 = true, ItemHip1 = true }
+                                for inv_pass = 1, 2 do
+                                for _, slot in pairs(inv:GetChildren()) do
+                                        local is_gun_slot = gun_slot_names[slot:GetAttribute("Slot")] == true
+                                        if (inv_pass == 1) ~= is_gun_slot then continue end
+                                        process_item(slot, false)
+                                        local slot_attr = slot:GetAttribute("Slot")
+                                        if slot_attr and slot_attr:find("Clothing") and slot:FindFirstChild("Inventory") then
+                                                if inv_sets.full then
+                                                        for _, sub_item in pairs(slot.Inventory:GetChildren()) do
+                                                                process_item(sub_item, false)
+                                                        end
+                                                end
+                                        elseif slot:FindFirstChild("Attachments") then
+                                                for _, att in pairs(slot.Attachments:GetChildren()) do
+                                                        process_item(att, true)
+                                                end
+                                        end
+                                end
+                                end
+                        end
+
+                        val = math.floor(val)
+                        TopHeader.Text = "INVENTORY VIEWER - " .. itemCount .. " ITEMS" .. (inv_sets.value and (", $" .. formatMoney(val)) or "")
+                        TargetNameHeader.Text = __obj.Name:upper()
+                        SubHeader.Text = "ITEMS (" .. itemCount .. ")"
+
+                        local rows = math.ceil(itemCount / 4)
+                        GridContainer.CanvasSize = UDim2.new(0, 0, 0, rows * 96)
+                        MainFrame.Size = UDim2.new(0, 410, 0, math.clamp(130 + rows * 96, 300, 900))
+                end
+                LastTargetInventory = __obj
+        end
+
+        ------------------------------------------------------------------
+        -- round 6: the checker's fixed FOV-style circle (the same inline +
+        -- outline Drawing pair the aimbot circle uses). it is drawn at the
+        -- EXACT middle of the viewport every frame and NEVER reads the
+        -- mouse, so it always sits still on the screen; it renders only
+        -- while both the Inventory Checker and "Inventory Circle" are on.
+        -- round 7: "Inventory Circle" drives THIS drawing only - with the
+        -- toggle off the target zone below keeps working, just hidden.
+        -- registered through cheat.utility.new_drawing, so Unload removes
+        -- it like every other drawing.
+        ------------------------------------------------------------------
+        local InvCircleOutline = cheat.utility.new_drawing("Circle", {
+                Visible = false,
+                Thickness = 3,
+                Color = Color3.new(),
+                NumSides = 100,
+                ZIndex = 1
+        })
+        local InvCircleInline = cheat.utility.new_drawing("Circle", {
+                Visible = false,
+                Transparency = 1,
+                Thickness = 1,
+                NumSides = 100,
+                ZIndex = 2
+        })
+
+        -- driver loop (the pin.reta renderstepped viewer branch): target
+        -- priority 1 = the current silent-aim target, priority 2 = nearest
+        -- player on screen, then corpses when "Inventory Check Corpse" is on.
+        -- round 7: the fixed screen-center zone is PERMANENT - the
+        -- silent-aim target only counts while it sits inside the zone
+        -- ("Circle Size", 1-360 px) and the player / corpse scan only
+        -- picks targets inside it, so the viewer never follows the mouse
+        -- across the whole screen. the "Inventory Circle" toggle only
+        -- shows/hides the drawing: toggling it off does NOT change the
+        -- targeting at all - the working stays exactly the same.
+        local FrameTimer = tick()
+        cheat.utility.new_renderstepped(function()
+                -- the fixed circle drawing: updated every frame (outside the
+                -- inv_sets.delay gate so it never lags behind the viewport)
+                if inv_sets.enabled and inv_sets.circle then
+                        local inv_center = _Vector2new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+                        if InvCircleInline.Position ~= inv_center then InvCircleInline.Position = inv_center end
+                        if InvCircleInline.Radius ~= inv_sets.circle_size then InvCircleInline.Radius = inv_sets.circle_size end
+                        if InvCircleInline.Color ~= inv_colors.circle then InvCircleInline.Color = inv_colors.circle end
+                        if not InvCircleInline.Visible then InvCircleInline.Visible = true end
+                        if InvCircleOutline.Position ~= inv_center then InvCircleOutline.Position = inv_center end
+                        if InvCircleOutline.Radius ~= inv_sets.circle_size then InvCircleOutline.Radius = inv_sets.circle_size end
+                        if not InvCircleOutline.Visible then InvCircleOutline.Visible = true end
+                else
+                        if InvCircleInline.Visible then InvCircleInline.Visible = false end
+                        if InvCircleOutline.Visible then InvCircleOutline.Visible = false end
+                end
+
+                if (tick() - FrameTimer) >= inv_sets.delay then
+                        FrameTimer = tick()
+                        if inv_sets.enabled then
+                                -- round 7: the fixed screen-center zone
+                                -- ("Circle Size", 1-360 px) bounds every
+                                -- target pick ALWAYS - even with the
+                                -- "Inventory Circle" drawing toggled off
+                                local circle_limit = inv_sets.circle_size
+                                local target = nil
+                                local dist = math.huge
+
+                                if target_character and target_part and target_part.Parent then
+                                        if not circle_limit then
+                                                target = target_character
+                                        else
+                                                local spos, sonview = _WorldToViewportPoint(Camera, target_part.Position)
+                                                if sonview and (_Vector2new(spos.X, spos.Y) - _Vector2new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)).Magnitude <= circle_limit then
+                                                        target = target_character
+                                                end
+                                        end
+                                end
+
+                                if not target then
+                                        for _, p in ipairs(Players:GetPlayers()) do
+                                                if p ~= LocalPlayer and p.Character and p.Character:FindFirstChild("Head") then
+                                                        local screenpos, onview = _WorldToViewportPoint(Camera, p.Character.Head.Position)
+                                                        if onview then
+                                                                local mag = (_Vector2new(screenpos.X, screenpos.Y) - _Vector2new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)).Magnitude
+                                                                if mag < dist and (not circle_limit or mag <= circle_limit) then
+                                                                        dist = mag
+                                                                        target = p.Character
+                                                                end
+                                                        end
+                                                end
+                                        end
+                                        if inv_sets.corpse then
+                                                local dropped = workspace:FindFirstChild("DroppedItems")
+                                                if dropped then
+                                                        for _, item in ipairs(dropped:GetChildren()) do
+                                                                if item:FindFirstChild("Humanoid") and item:FindFirstChild("Head") then
+                                                                        local screenpos, onview = _WorldToViewportPoint(Camera, item.Head.Position)
+                                                                        if onview then
+                                                                                local mag = (_Vector2new(screenpos.X, screenpos.Y) - _Vector2new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)).Magnitude
+                                                                                if mag < dist and (not circle_limit or mag <= circle_limit) then
+                                                                                        dist = mag
+                                                                                        target = item
+                                                                                end
+                                                                        end
+                                                                end
+                                                        end
+                                                end
+                                        end
+                                end
+
+                                if target then
+                                        inventory:update(target)
+                                else
+                                        inventory:update(nil)
+                                end
+                        else
+                                inventory:update(nil)
+                        end
+                end
+        end)
+
+        cheat.utility.on_unload(function()
+                pcall(function() inv_gui:Destroy() end)
+        end)
+
+        ------------------------------------------------------------------
+        -- the moneyblox "Inventory viewer" is BACK (per request - the
+        -- attachment ("ของแต่ง") viewer lives here now) and renders ONLY
+        -- the [Attachments] icon grid like the picture: the aimbot
+        -- target's inventory text window + its Viewer size / X / Y
+        -- sliders are gone. flags keep the old inventory_viewer_* names,
+        -- so saved configs load straight back into it (the removed text
+        -- flag entries are simply ignored by LoadConfig).
+        ------------------------------------------------------------------
+        local invvsec = ui.subtabs.inventory:Section({Name = "Inventory viewer", Side = "Left"})
+                do
+                        local default_font = Fonts.Get("SmallestPixel7")
+
+                        local att_holder = Instance.new("Frame")
+                        att_holder.Parent = game:GetService("CoreGui").RobloxGui
+                        att_holder.BackgroundTransparency = 1
+                        att_holder.BorderSizePixel = 0
+                        -- attachment viewer lives in the left corner of the screen (adjustable below)
+                        att_holder.Position = UDim2.new(0, -GuiInset.X, 0.05, -GuiInset.Y)
+                        att_holder.ZIndex = 2
+                        att_holder.Visible = false
+                        
+                        local att_text = Instance.new("TextLabel")
+                        att_text.Parent = att_holder
+                        att_text.AnchorPoint = Vector2.new(0, 0)
+                        att_text.BackgroundTransparency = 1
+                        att_text.BorderSizePixel = 0
+                        att_text.Position = UDim2.new(0, 2, 0, 0)
+                        att_text.FontFace = default_font
+                        att_text.Text = ""
+                        att_text.RichText = true
+                        att_text.TextColor3 = Color3.new(1, 1, 1)
+                        att_text.TextSize = 9
+                        att_text.TextStrokeTransparency = 0
+                        att_text.TextXAlignment = Enum.TextXAlignment.Left
+                        att_text.TextYAlignment = Enum.TextYAlignment.Top
+
+                        -- attachment viewer state: attachment names are shown as item icons
+                        -- (icons come from the game's ItemsList, same source the skins tab uses)
+                        local att_row_labels = {}
+                        local att_icon_cache = {}
+                        local att_last_sig = ""
+                        local att_last_data = nil
+                        local att_icon_size, ATT_PAD, ATT_PER_ROW = 26, 2, 8 -- cell size follows the "Att. icon size" slider
+                        local att_refresh -- defined further down, needs flare_name in scope
+
+                        -- resolves an attachment name to its icon url, cached per name
+                        local function attachment_icon(att_name)
+                                local cached = att_icon_cache[att_name]
+                                if cached ~= nil then return cached end
+                                local found = ""
+                                pcall(function()
+                                        local list = game:GetService("ReplicatedStorage"):FindFirstChild("ItemsList")
+                                        if not list then return end
+                                        local function icon_of(entry)
+                                                if not entry then return nil end
+                                                local props = entry:FindFirstChild("ItemProperties")
+                                                if props then
+                                                        local attr = props:GetAttribute("ItemIcon") or props:GetAttribute("Icon")
+                                                        if type(attr) == "string" and attr:find("://", 1, true) then return attr end
+                                                        local icon = props:FindFirstChild("ItemIcon")
+                                                        if icon and icon:IsA("ImageLabel") and icon.Image ~= "" then return icon.Image end
+                                                end
+                                                local deep = entry:FindFirstChild("ItemIcon", true)
+                                                if deep and deep:IsA("ImageLabel") and deep.Image ~= "" then return deep.Image end
+                                                return nil
+                                        end
+                                        local img = icon_of(list:FindFirstChild(att_name))
+                                        if not img then
+                                                local base = tostring(att_name):gsub("_unlocked$", ""):gsub("_T%d+$", "")
+                                                if base ~= att_name then
+                                                        img = icon_of(list:FindFirstChild(base))
+                                                end
+                                        end
+                                        if not img then
+                                                for _, entry in list:GetChildren() do
+                                                        if string.find(entry.Name, att_name, 1, true) or string.find(att_name, entry.Name, 1, true) then
+                                                                img = icon_of(entry)
+                                                                if img then break end
+                                                        end
+                                                end
+                                        end
+                                        if type(img) == "string" and img ~= "" then found = img end
+                                end)
+                                att_icon_cache[att_name] = found
+                                return found
+                        end
+
+
+                        local inv_bg_picker, inv_font_dropdown = nil, nil
+                        local inv_att_size_slider, inv_att_x_slider, inv_att_y_slider, inv_att_icon_size_slider = nil, nil, nil, nil
+                        local inv_toggle = invvsec:Toggle({Name = "Inventory viewer", Value = false, Flag = "inventory_viewer", Callback = function(bool)
+                                att_holder.Visible = bool
+                                local vis = bool and true or false
+                                if inv_bg_picker then inv_bg_picker.State(vis) end
+                                if inv_font_dropdown then inv_font_dropdown.State(vis) end
+                                if inv_att_size_slider then inv_att_size_slider.State(vis) end
+                                if inv_att_x_slider then inv_att_x_slider.State(vis) end
+                                if inv_att_y_slider then inv_att_y_slider.State(vis) end
+                                if inv_att_icon_size_slider then inv_att_icon_size_slider.State(vis) end
+                        end})
+                        inv_toggle:Colorpicker({Name = "Viewer color", Value = Color3.new(1, 1, 1), Usealpha = true, Flag = "inventory_viewer_color", Callback = function(color)
+                                att_text.TextColor3 = color.c
+                                att_text.TextTransparency = color.a
+                                if att_refresh then
+                                        att_last_sig = nil
+                                        att_refresh(att_last_data)
+                                end
+                        end})
+                        inv_bg_picker = invvsec:Colorpicker({Name = "Background", Value = Color3.new(), Alpha = 0.7, Usealpha = true, Flag = "inventory_viewer_background", Callback = function(color)
+                                att_holder.BackgroundColor3 = color.c
+                                att_holder.BackgroundTransparency = color.a
+                        end})
+                        inv_bg_picker.State(false)
+                        inv_font_dropdown = invvsec:Dropdown({Name = "Viewer font", Values = {
+                                "Tahoma",
+                                "TahomaXP",
+                                "Comfortaa",
+                                "Verdana",
+                                "SmallestPixel7",
+                                "Proggy",
+                        }, Value = {"SmallestPixel7"}, Flag = "inventory_viewer_font", Multi = false, Callback = function(str)
+                                        att_text.FontFace = Fonts.Get(str or "SmallestPixel7") or default_font
+                                if att_refresh then
+                                        att_last_sig = nil
+                                        att_refresh(att_last_data)
+                                end
+                                end})
+                        inv_font_dropdown.State(false)
+                        inv_att_size_slider = invvsec:Slider({Name = "Att. size", Min = 1, Max = 30, Float = 1, Value = 9, Flag = "inventory_viewer_att_size", Suffix = "", Callback = function(int)
+                                att_text.TextSize = int
+                                if att_refresh then
+                                        att_last_sig = nil
+                                        att_refresh(att_last_data)
+                                end
+                        end})
+                        inv_att_size_slider.State(false)
+                        inv_att_icon_size_slider = invvsec:Slider({Name = "Att. icon size", Min = 8, Max = 80, Float = 1, Value = 26, Flag = "inventory_viewer_att_icon_size", Suffix = "px", Callback = function(int)
+                                att_icon_size = int
+                                if att_refresh then
+                                        att_last_sig = nil
+                                        att_refresh(att_last_data)
+                                end
+                        end})
+                        inv_att_icon_size_slider.State(false)
+                        inv_att_x_slider = invvsec:Slider({Name = "Att. X", Min = 0, Max = 100, Float = 1, Value = 0, Flag = "inventory_viewer_att_x", Suffix = "", Callback = function(int)
+                                att_holder.Position = UDim2.new(int / 100, -GuiInset.X, att_holder.Position.Y.Scale, -GuiInset.Y)
+                        end})
+                        inv_att_x_slider.State(false)
+                        inv_att_y_slider = invvsec:Slider({Name = "Att. Y", Min = 0, Max = 100, Float = 1, Value = 5, Flag = "inventory_viewer_att_y", Suffix = "", Callback = function(int)
+                                att_holder.Position = UDim2.new(att_holder.Position.X.Scale, -GuiInset.X, int / 100, -GuiInset.Y)
+                        end})
+                        inv_att_y_slider.State(false)
+
+                        local player_list = cheat.player_list
+
+                        local function flare_name(item_name)
+                                if item_name == "FlareGun" then
+                                        return "<font color=\"rgb(255,60,60)\">FlareGun</font>"
+                                end
+                                return item_name
+                        end
+
+
+                        -- guns render bold + yellow in the inventory viewer (melee keeps its normal color)
+                        local function gun_name_label(item_name)
+                                return ("<b><font color=\"rgb(255,255,0)\">%*</font></b>"):format(flare_name(item_name))
+                        end
+                        local weapon_slots = {
+                                ItemBack1 = 1,
+                                ItemBack2 = 2,
+                                ItemHip1 = 3,
+                                Melee = 4
+                        }
+
+                        -- clears and rebuilds the left-corner attachment viewer:
+                        -- one name row per modded gun, then its attachments as item icons
+                        local function att_clear_rows()
+                                for _, child in att_holder:GetChildren() do
+                                        if child.Name == "attRow" or child.Name == "attIconGrid" then
+                                                child:Destroy()
+                                        end
+                                end
+                                table.clear(att_row_labels)
+                        end
+
+                        function att_refresh(data)
+                                att_last_data = data
+                                local sig = ""
+                                if type(data) == "table" then
+                                        local parts = {}
+                                        for _, w in data do
+                                                parts[#parts + 1] = w.label .. ">" .. table.concat(w.attachments, ",")
+                                        end
+                                        sig = table.concat(parts, ";")
+                                end
+                                if sig == att_last_sig then return end
+                                att_last_sig = sig
+
+                                att_clear_rows()
+                                if type(data) ~= "table" or #data == 0 then
+                                        att_text.Text = ""
+                                        att_holder.Size = UDim2.new(0, 0, 0, 0)
+                                        return
+                                end
+
+                                att_text.Text = "[Attachments]"
+                                local header_w, header_h = att_text.TextBounds.X, att_text.TextBounds.Y
+                                if header_h <= 0 then header_h = att_text.TextSize + 2 end
+                                if header_w <= 0 then header_w = 80 end
+                                local max_w = header_w
+                                local y = att_text.Position.Y.Offset + header_h + 4
+
+                                for _, w in data do
+                                        local row = Instance.new("TextLabel")
+                                        row.Name = "attRow"
+                                        row.BackgroundTransparency = 1
+                                        row.BorderSizePixel = 0
+                                        row.Position = UDim2.new(0, 4, 0, y)
+                                        row.FontFace = att_text.FontFace
+                                        row.TextSize = att_text.TextSize
+                                        row.RichText = true
+                                        row.TextColor3 = att_text.TextColor3
+                                        row.TextTransparency = att_text.TextTransparency
+                                        row.TextStrokeTransparency = att_text.TextStrokeTransparency
+                                        row.TextXAlignment = Enum.TextXAlignment.Left
+                                        row.TextYAlignment = Enum.TextYAlignment.Top
+                                        row.Text = w.label
+                                        row.Parent = att_holder
+                                        att_row_labels[#att_row_labels + 1] = row
+                                        local row_h = row.TextBounds.Y
+                                        if row_h <= 0 then row_h = row.TextSize + 2 end
+                                        y = y + row_h + 3
+
+                                        local count = #w.attachments
+                                        if count > 0 then
+                                                local cols = math.min(count, ATT_PER_ROW)
+                                                local grid_rows = math.ceil(count / ATT_PER_ROW)
+                                                local gw = cols * att_icon_size + (cols - 1) * ATT_PAD
+                                                local gh = grid_rows * att_icon_size + (grid_rows - 1) * ATT_PAD
+                                                local grid = Instance.new("Frame")
+                                                grid.Name = "attIconGrid"
+                                                grid.BackgroundTransparency = 1
+                                                grid.BorderSizePixel = 0
+                                                grid.Position = UDim2.new(0, 10, 0, y)
+                                                grid.Size = UDim2.new(0, gw, 0, gh)
+                                                local grid_layout = Instance.new("UIGridLayout")
+                                                grid_layout.CellSize = UDim2.fromOffset(att_icon_size, att_icon_size)
+                                                grid_layout.CellPadding = UDim2.fromOffset(ATT_PAD, ATT_PAD)
+                                                grid_layout.SortOrder = Enum.SortOrder.LayoutOrder
+                                                grid_layout.Parent = grid
+                                                grid.Parent = att_holder
+                                                for idx, att_name in w.attachments do
+                                                        local icon_url = attachment_icon(att_name)
+                                                        local cell
+                                                        if icon_url ~= "" then
+                                                                cell = Instance.new("ImageLabel")
+                                                                cell.Image = icon_url
+                                                                cell.ScaleType = Enum.ScaleType.Fit
+                                                        else
+                                                                -- no icon found for this attachment: keep its name instead
+                                                                cell = Instance.new("TextLabel")
+                                                                cell.Text = flare_name(att_name)
+                                                                cell.FontFace = att_text.FontFace
+                                                                cell.TextSize = math.max(8, att_text.TextSize - 1)
+                                                                cell.RichText = true
+                                                                cell.TextColor3 = att_text.TextColor3
+                                                                cell.TextTransparency = att_text.TextTransparency
+                                                                cell.TextStrokeTransparency = att_text.TextStrokeTransparency
+                                                                cell.TextXAlignment = Enum.TextXAlignment.Center
+                                                                cell.TextYAlignment = Enum.TextYAlignment.Center
+                                                                cell.TextTruncate = Enum.TextTruncate.AtEnd
+                                                        end
+                                                        cell.Name = "attIcon"
+                                                        cell.LayoutOrder = idx
+                                                        cell.BackgroundColor3 = Color3.fromRGB(16, 16, 16)
+                                                        cell.BackgroundTransparency = 0.35
+                                                        cell.BorderSizePixel = 0
+                                                        cell.Parent = grid
+                                                end
+                                                y = y + gh + 4
+                                                if gw > max_w then max_w = gw end
+                                        end
+                                end
+
+                                att_holder.Size = UDim2.new(0, max_w + 6, 0, y)
+                        end
+
+                        local get_weapon_loadedammo = LPH_NO_VIRTUALIZE(function(weapon)
+                                local weapon_loadedammo = weapon:GetAttribute("LoadedAmmo")
+                                if weapon_loadedammo then
+                                        return weapon_loadedammo
+                                end
+
+                                local attachments = _FindFirstChild(weapon, "Attachments")
+                                if not attachments then
+                                        return 0
+                                end
+
+                                for _, attachment in attachments:GetChildren() do
+                                        local loadedammo = attachment:GetAttribute("LoadedAmmo")
+                                        if loadedammo then
+                                                return loadedammo
+                                        end
+                                end
+
+                                return 0
+                        end)
+
+                        local get_player_inventory = LPH_NO_VIRTUALIZE(function(player)
+                                local player_object = player_list[player]
+                                local game_data = player_object and player_object.game_data
+                                if not game_data then
+                                        return nil
+                                end
+
+                                local inventory = _FindFirstChild(game_data, "Inventory")
+                                if not (inventory) then
+                                        return nil
+                                end
+
+                                local weapon = {}
+                                for _, item in inventory:GetChildren() do
+                                        local slot = item:GetAttribute("Slot")
+                                        local found_slot = slot and weapon_slots[slot]
+                                        if found_slot then
+                                                local durability = item:GetAttribute("Durability") or 1
+                                                local max_durability = item:GetAttribute("MaxDurability") or 1
+                                                local skin_name = item:GetAttribute("Skin")
+                                                local attachment_names = {}
+                                                local attachments = _FindFirstChild(item, "Attachments")
+                                                if attachments then
+                                                        for _, attachment in attachments:GetChildren() do
+                                                                attachment_names[#attachment_names + 1] = attachment.Name
+                                                        end
+                                                end
+                                                weapon[found_slot] = {item.Name, get_weapon_loadedammo(item), mathfloor(durability / max_durability * 100), skin_name, attachment_names}
+                                        end
+                                end
+
+                                -- [Attachments] data: gun mods render as icon grids in the left-corner viewer
+                                local att_data = {}
+                                for slot, item in weapon do
+                                        local skin_name = item[4]
+                                        local has_skin = type(skin_name) == "string" and skin_name ~= "" and skin_name ~= "Default"
+                                        if slot ~= weapon_slots.Melee and (has_skin or #item[5] > 0) then
+                                                local att_label = gun_name_label(item[1])
+                                                if has_skin then
+                                                        att_label = ("%* [%*]"):format(att_label, skin_name)
+                                                end
+                                                att_data[#att_data + 1] = {label = att_label, attachments = item[5]}
+                                        end
+                                end
+
+                                return att_data
+                        end)
+                local inv_build_tick = 0
+                cheat.utility.new_heartbeat(LPH_JIT(function()
+                        if not att_holder.Visible or not target_player then -- idle: do not rebuild the attachment grid every heartbeat
+                                att_refresh(nil) -- clears the attachment icon grid too
+                                return
+                        end
+                        local now = os.clock()
+                        if now - inv_build_tick < 0.15 then return end -- rebuild at ~6.7 Hz
+                        inv_build_tick = now
+                        if target_player then
+                                att_refresh(get_player_inventory(target_player))
+                        end
+                end))
+                end
+
+        ------------------------------------------------------------------
+        -- ITEM FINDER (the pin.reta V2 finder, ported + the type-to-filter
+        -- search box added per request): pick items in "Items to find" or
+        -- TYPE in "Search item" to filter the list (selections hidden by
+        -- the filter stay picked), then "Enable Item Finder" shows the
+        -- draggable drawing panel listing "<player> - <item>" for every
+        -- player carrying a wanted item (rescan every 2s).
+        ------------------------------------------------------------------
+        local findersec = ui.subtabs.inventory:Section({Name = "ITEM FINDER", Side = "Right"})
+
+        local function collect_item_finder_items()
+                local result = {}
+                local items_list = ReplicatedStorage:FindFirstChild("ItemsList")
+                if items_list then
+                        for _, item in pairs(items_list:GetChildren()) do
+                                local is_melee = false
+                                local props = item:FindFirstChild("ItemProperties")
+                                if props and props:GetAttribute("ItemType") == "Melee" then
+                                        is_melee = true
+                                end
+                                if item.Name ~= "Lighter" and not is_melee then
+                                        result[#result + 1] = item.Name
+                                end
+                        end
+                end
+                table.sort(result, function(a, b) return string.lower(a) < string.lower(b) end)
+                return result
+        end
+
+        local finder_selection_version = 0
+        local item_finder_items = collect_item_finder_items()
+        if #item_finder_items == 0 then
+                item_finder_items = {
+                        "BlueCard", "OrangeCard", "RedCard", "GreenCard", "YellowCard", "BlackCard",
+                        "F1", "RGD5", "RGO", "M84", "Snowball",
+                        "M4A1", "AKM", "ASVAL", "VSS", "SVD", "M1A", "Mosin", "MP5",
+                        "Altyn", "Maska", "Vulkan", "Defender2", "Slick", "Hexagon",
+                        "Grizzly", "Salewa", "IFAK", "AI2", "Morphine", "GoldenStar",
+                        "Bitcoin", "GP_Coin", "GoldBar", "Intelligence", "GraphicsCard"
+                }
+        end
+
+        local finder_all_values = {}
+        for _, name in ipairs(item_finder_items) do
+                finder_all_values[#finder_all_values + 1] = name
+        end
+        local finder_filter = {} -- names passing the current search filter
+        local finder_selected = {} -- every picked name (filter-hidden ones too)
+        local finder_search_text = ""
+        local finder_enabled = false
+        local finder_x = math.floor(Camera.ViewportSize.X - 250)
+        local finder_y = 50
+
+        local inv_finder_dropdown = findersec:Dropdown({Name = "Items to find", Values = finder_all_values, Value = {}, Flag = "inv_item_finder", Multi = true, Callback = function(list)
+                -- the ui passes an ARRAY of the selected (visible) values; anything
+                -- hidden by the active search filter stays selected
+                local keep = {}
+                if finder_search_text ~= "" then
+                        for name in pairs(finder_selected) do
+                                if not finder_filter[name] then
+                                        keep[name] = true
+                                end
+                        end
+                end
+                table.clear(finder_selected)
+                for _, name in ipairs(list or {}) do
+                        finder_selected[name] = true
+                end
+                for name in pairs(keep) do
+                        finder_selected[name] = true
+                end
+                finder_selection_version += 1
+        end})
+
+        local function apply_finder_filter()
+                table.clear(finder_filter)
+                local filtered = {}
+                if finder_search_text ~= "" then
+                        local q = finder_search_text:lower()
+                        for _, name in ipairs(finder_all_values) do
+                                if name:lower():find(q, 1, true) then
+                                        filtered[#filtered + 1] = name
+                                        finder_filter[name] = true
+                                end
+                        end
+                else
+                        for _, name in ipairs(finder_all_values) do
+                                filtered[#filtered + 1] = name
+                        end
+                end
+                if inv_finder_dropdown then
+                        inv_finder_dropdown.Refresh(filtered)
+                        local visible_sel = {}
+                        for _, name in ipairs(filtered) do
+                                if finder_selected[name] then
+                                        visible_sel[#visible_sel + 1] = name
+                                end
+                        end
+                        inv_finder_dropdown.Set(visible_sel)
+                end
+        end
+
+        findersec:Textbox({Name = "Search item", Value = "", Flag = "inv_finder_search", Callback = function(text)
+                finder_search_text = tostring(text or "")
+                apply_finder_filter()
+        end})
+
+        findersec:Toggle({Name = "Enable Item Finder", Value = false, Flag = "inv_finder_enabled", Callback = function(bool)
+                finder_enabled = bool
+        end})
+
+        -- round 5: the "Finder X Position" / "Finder Y Position" sliders
+        -- are BACK but hidden from the ui (per request) - the finder panel
+        -- starts at the user's screenshot position (0/993) and stays
+        -- draggable + clamped to the viewport (the heartbeat applies
+        -- finder_x/finder_y every frame); dragging still stores the
+        -- position directly and saved configs keep loading into them.
+        local inv_finder_x_slider; inv_finder_x_slider = findersec:Slider({Name = "Finder X Position", Min = 0, Max = 3000, Float = 1, Value = 0, Flag = "inv_finder_x", Callback = function(num)
+                finder_x = math.floor(num)
+        end})
+        inv_finder_x_slider.State(false)
+        local inv_finder_y_slider; inv_finder_y_slider = findersec:Slider({Name = "Finder Y Position", Min = 0, Max = 3000, Float = 1, Value = 993, Flag = "inv_finder_y", Callback = function(num)
+                finder_y = math.floor(num)
+        end})
+        inv_finder_y_slider.State(false)
+
+        -- ItemsList is sometimes populated after the menu is constructed.
+        -- Refresh once it exists so the multi-select does not remain
+        -- permanently empty (current selections are kept through the filter).
+        task.spawn(function()
+                local items_list = ReplicatedStorage:WaitForChild("ItemsList", 15)
+                if items_list then
+                        task.wait(0.5)
+                        local refreshed = collect_item_finder_items()
+                        if #refreshed > 0 then
+                                finder_all_values = refreshed
+                                apply_finder_filter()
+                        end
+                end
+        end)
+
+        local inv_finder_panel = {}
+        inv_finder_panel.pos = _Vector2new(finder_x, finder_y)
+        inv_finder_panel.width = 240
+        inv_finder_panel.dragging = false
+        inv_finder_panel.dragoffset = _Vector2new(0, 0)
+
+        inv_finder_panel.bg = cheat.utility.new_drawing("Square", { Visible = false, Filled = true, Color = ui_theme_color("Dark Background", Color3.fromRGB(20, 20, 20)), Transparency = 0.95, ZIndex = 100 })
+        inv_finder_panel.border = cheat.utility.new_drawing("Square", { Visible = false, Filled = false, Color = ui_theme_color("Outline", Color3.fromRGB(10, 10, 10)), Thickness = 1, ZIndex = 101 })
+        inv_finder_panel.inline = cheat.utility.new_drawing("Square", { Visible = false, Filled = false, Color = ui_theme_color("Light Inline", Color3.fromRGB(45, 45, 45)), Thickness = 1, ZIndex = 101 })
+        inv_finder_panel.accent = cheat.utility.new_drawing("Square", { Visible = false, Filled = true, Color = ui_theme_color("Accent", Color3.fromRGB(140, 135, 180)), ZIndex = 102 })
+        inv_finder_panel.title = cheat.utility.new_drawing("Text", { Visible = false, Text = "ITEM FINDER", Size = 13, Center = false, Color = ui_theme_color("Light Text", Color3.new(1, 1, 1)), Outline = true, ZIndex = 103 })
+
+        inv_finder_panel.glow = {}
+        for i = 1, 2 do
+                inv_finder_panel.glow[i] = cheat.utility.new_drawing("Square", { Visible = false, Filled = false, Thickness = 1, Transparency = 1, ZIndex = 99 })
+        end
+
+        inv_finder_panel.labels = {}
+        for i = 1, 30 do
+                inv_finder_panel.labels[i] = cheat.utility.new_drawing("Text", { Visible = false, Text = "", Size = 13, Center = false, Color = ui_theme_color("Light Text", Color3.new(1, 1, 1)), Outline = true, ZIndex = 103 })
+        end
+
+        local function hide_item_finder()
+                inv_finder_panel.bg.Visible = false
+                inv_finder_panel.border.Visible = false
+                inv_finder_panel.inline.Visible = false
+                inv_finder_panel.accent.Visible = false
+                inv_finder_panel.title.Visible = false
+                for i = 1, 2 do inv_finder_panel.glow[i].Visible = false end
+                for i = 1, 30 do inv_finder_panel.labels[i].Visible = false end
+        end
+
+        local function get_selected_item_lookup()
+                local lookup = {}
+                local names = {}
+                for name in pairs(finder_selected) do
+                        if not lookup[name] then
+                                lookup[name] = true
+                                names[#names + 1] = name
+                        end
+                end
+                table.sort(names)
+                return lookup, #names, table.concat(names, "\0")
+        end
+
+        cheat.utility.new_heartbeat(LPH_NO_VIRTUALIZE(function()
+                if not finder_enabled then
+                        hide_item_finder()
+                        return
+                end
+
+                local selected_items, selected_count, selection_signature = get_selected_item_lookup()
+                local now = os.clock()
+                if inv_finder_panel.selection_signature ~= selection_signature then
+                        inv_finder_panel.selection_signature = selection_signature
+                        inv_finder_panel.last_scan = nil
+                end
+                if inv_finder_panel.selection_version ~= finder_selection_version then
+                        inv_finder_panel.selection_version = finder_selection_version
+                        inv_finder_panel.last_scan = nil
+                end
+
+                if not inv_finder_panel.last_scan or (now - inv_finder_panel.last_scan >= 2) then
+                        inv_finder_panel.last_scan = now
+                        local found_players = {}
+                        if selected_count > 0 then
+                                local replicated_players = ReplicatedStorage:FindFirstChild("Players")
+                                for _, player in ipairs(Players:GetPlayers()) do
+                                        if player ~= LocalPlayer then
+                                                local replicated_player = replicated_players and replicated_players:FindFirstChild(player.Name)
+                                                local player_inventory = replicated_player and replicated_player:FindFirstChild("Inventory")
+                                                if player_inventory then
+                                                        local found_for_player = {}
+                                                        local inventory_objects = player_inventory:GetDescendants()
+                                                        for _, item in ipairs(player_inventory:GetChildren()) do
+                                                                inventory_objects[#inventory_objects + 1] = item
+                                                        end
+                                                        for _, item in ipairs(inventory_objects) do
+                                                                if selected_items[item.Name] and not found_for_player[item.Name] then
+                                                                        found_for_player[item.Name] = true
+                                                                        found_players[#found_players + 1] = player.Name .. " - " .. item.Name
+                                                                end
+                                                        end
+                                                end
+                                        end
+                                end
+                        end
+                        table.sort(found_players, function(a, b) return string.lower(a) < string.lower(b) end)
+                        inv_finder_panel.cached_found = found_players
+                end
+                local found_players = inv_finder_panel.cached_found or {}
+
+                local entries = found_players
+                local empty_message
+                if selected_count == 0 then
+                        empty_message = "Select one or more items"
+                elseif #found_players == 0 then
+                        empty_message = "No matching items found"
+                end
+                local visible_rows = empty_message and 1 or math.min(#entries, 30)
+                local panel_height = 34 + (visible_rows * 17) + 7
+                local panel_size = _Vector2new(inv_finder_panel.width, panel_height)
+
+                if not inv_finder_panel.dragging then
+                        local saved_x = finder_x
+                        local saved_y = finder_y
+                        local viewport = Camera.ViewportSize
+                        local clamped_x = math.clamp(tonumber(saved_x) or 0, 0, math.max(0, viewport.X - inv_finder_panel.width))
+                        local clamped_y = math.clamp(tonumber(saved_y) or 50, 0, math.max(0, viewport.Y - panel_height))
+                        inv_finder_panel.pos = _Vector2new(clamped_x, clamped_y)
+                        finder_x = clamped_x
+                        finder_y = clamped_y
+                end
+
+                local p = inv_finder_panel.pos
+                local mousepos = _Vector2new(Mouse.X, Mouse.Y + GuiInset.Y)
+                if UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then
+                        local in_header = mousepos.X >= p.X and mousepos.X <= p.X + inv_finder_panel.width
+                                and mousepos.Y >= p.Y and mousepos.Y <= p.Y + 26
+                        if in_header or inv_finder_panel.dragging then
+                                if not inv_finder_panel.dragging then
+                                        inv_finder_panel.dragging = true
+                                        inv_finder_panel.dragoffset = p - mousepos
+                                end
+                                local viewport = Camera.ViewportSize
+                                local dragged = mousepos + inv_finder_panel.dragoffset
+                                inv_finder_panel.pos = _Vector2new(
+                                        math.clamp(dragged.X, 0, math.max(0, viewport.X - inv_finder_panel.width)),
+                                        math.clamp(dragged.Y, 0, math.max(0, viewport.Y - panel_height))
+                                )
+                                p = inv_finder_panel.pos
+                                finder_x = math.floor(p.X + 0.5)
+                                finder_y = math.floor(p.Y + 0.5)
+                        end
+                else
+                        inv_finder_panel.dragging = false
+                end
+
+                local theme_bg = ui_theme_color("Dark Background", Color3.fromRGB(20, 20, 20))
+                local theme_outline = ui_theme_color("Outline", Color3.fromRGB(10, 10, 10))
+                local theme_inline = ui_theme_color("Light Inline", Color3.fromRGB(45, 45, 45))
+                local theme_dark_inline = ui_theme_color("Dark Inline", Color3.fromRGB(30, 30, 30))
+                local theme_accent = ui_theme_color("Accent", Color3.fromRGB(140, 135, 180))
+                local theme_text = ui_theme_color("Light Text", Color3.new(1, 1, 1))
+                local theme_dark_text = ui_theme_color("Dark Text", Color3.fromRGB(175, 175, 175))
+
+                inv_finder_panel.bg.Visible = true
+                inv_finder_panel.border.Visible = true
+                inv_finder_panel.inline.Visible = true
+                inv_finder_panel.accent.Visible = true
+                inv_finder_panel.title.Visible = true
+                inv_finder_panel.bg.Position = p
+                inv_finder_panel.bg.Size = panel_size
+                inv_finder_panel.bg.Color = theme_bg
+                inv_finder_panel.border.Position = p
+                inv_finder_panel.border.Size = panel_size
+                inv_finder_panel.border.Color = theme_outline
+                inv_finder_panel.inline.Position = p + _Vector2new(2, 2)
+                inv_finder_panel.inline.Size = panel_size - _Vector2new(4, 4)
+                inv_finder_panel.inline.Color = theme_inline
+                inv_finder_panel.accent.Position = p + _Vector2new(3, 23)
+                inv_finder_panel.accent.Size = _Vector2new(inv_finder_panel.width - 6, 2)
+                inv_finder_panel.accent.Color = theme_accent
+                inv_finder_panel.title.Position = p + _Vector2new(10, 5)
+                inv_finder_panel.title.Color = theme_text
+
+                inv_finder_panel.glow[1].Visible = true
+                inv_finder_panel.glow[1].Position = p - _Vector2new(1, 1)
+                inv_finder_panel.glow[1].Size = panel_size + _Vector2new(2, 2)
+                inv_finder_panel.glow[1].Color = theme_outline
+                inv_finder_panel.glow[2].Visible = true
+                inv_finder_panel.glow[2].Position = p + _Vector2new(1, 1)
+                inv_finder_panel.glow[2].Size = panel_size - _Vector2new(2, 2)
+                inv_finder_panel.glow[2].Color = theme_dark_inline
+
+                for i = 1, 30 do
+                        local label = inv_finder_panel.labels[i]
+                        if i <= visible_rows then
+                                label.Visible = true
+                                label.Text = empty_message or entries[i]
+                                label.Color = empty_message and theme_dark_text or theme_text
+                                label.Position = p + _Vector2new(10, 30 + ((i - 1) * 17))
+                        else
+                                label.Visible = false
+                        end
+                end
+        end))
 end
 
 -- v22.7: "Local" section content (ported from the full build).
@@ -15658,6 +15592,17 @@ do
         -- on, same rows / flags / State() behavior as the full build.
         local vm_api = cheat.vm_changer_api
 
+        -- AntiMine (sits above Gun changer; the real logic is wired up at the end of the ui build)
+        lclsec:Toggle({Name = "AntiMine", Value = false, Flag = "mon50_bypass_enabled", Callback = function(bool)
+                if cheat.antimine_set then cheat.antimine_set(bool) end
+        end})
+        -- Auto refill mag (right under AntiMine): drives the v23.30 engine ported from the second
+        -- script (the Combat-side heartbeat that scans the whole replicated
+        -- Inventory and fires inventorymove_remote while cheat.auto_refill_mag)
+        lclsec:Toggle({Name = "Auto refill mag", Value = false, Flag = "auto_refill_mag", Callback = function(bool)
+                cheat.auto_refill_mag = bool
+        end})
+
         local gun_color_picker, gun_mat_dropdown = nil, nil
         local gun_toggle = lclsec:Toggle({Name = "Gun changer", Value = false, Flag = "gun_changer", Callback = function(bool)
                 vm_api.set_gun_changer(bool)
@@ -15722,6 +15667,1005 @@ do
                 vm_api.apply_viewmodel()
         end})
         vm_z_slider.State(false)
+        -- ------------------------------------------------------------------
+        -- Knife skin swapper (the pin.reta V2 "melee skin swapper", ported
+        -- per request): re-points the melee ObjectValues in the local
+        -- inventory to the picked melee item (native swap - full animations,
+        -- model, mesh, textures, icons), then a 0.2s viewmodel pass hides the
+        -- default knife parts and welds the picked ItemsListModels model into
+        -- the viewmodel Item, scaled. switching back to "None" / respawning /
+        -- unloading restores everything.
+        -- ------------------------------------------------------------------
+        local ReplicatedStorage = game:GetService("ReplicatedStorage")
+        local lclsec = ui.sections.visuals_local
+
+        local selected_skin = "None"
+        local last_applied = "None"
+        local applied_character = nil
+        local cleanup_pending = false
+        local original_melee_refs = {}
+        local knife_scale = 1.0
+
+        -- v23.23: freshness clocks for the decisive gate (vm_melee_strict).
+        -- EquippedSlot / EquippedTool are SERVER-authored: on every equip the
+        -- viewmodel builds first and those values still describe the PREVIOUS
+        -- item for a whole network round trip. during that window the v23.21
+        -- gate answered "not melee", the instant pass was skipped and the
+        -- default knife stayed visible until the fresh value arrived (the
+        -- reported slow switch). the gate now only trusts slot evidence that
+        -- was written at/after the current viewmodel item appeared; stale
+        -- evidence is ignored and the item shape decides instead.
+        local current_item, current_item_clock, slot_changed_clock = nil, 0, 0
+
+        -- v23.24: THE ROOT CAUSE of the surviving "knife bugs as the normal
+        -- knife" report. the skin pass looked the clone model up with ONE
+        -- exact FindFirstChild in ReplicatedStorage.ItemsListModels - but the
+        -- picked skin name and the model folder name do not always agree (the
+        -- game item is "Butterfly Zenith", the model folder is
+        -- "ButterflyKnife"; some entries carry their model as a child of the
+        -- ItemsList entry itself). when that lookup missed, the pass refused
+        -- to hide anything and the default knife stayed visible forever.
+        -- the resolver below finds the template through every place this game
+        -- keeps melee models and caches the result per skin name.
+        local knife_debug = false
+        local template_cache = {} -- [skin name] = Instance (resolved)
+        local template_miss = {}  -- [skin name] = { clock, tries }
+        local TEMPLATE_MISS_TTL = 10
+
+        local function normalize_skin_name(n)
+                return (n:lower():gsub("[%s_%-%.]", ""))
+        end
+
+        -- higher is better: 4 exact normalized, 3 containment, 2 long common prefix
+        local function skin_name_score(want, have)
+                if want == have then return 4 end
+                if have:find(want, 1, true) or want:find(have, 1, true) then return 3 end
+                local common = 0
+                local max = math.min(#want, #have)
+                for i = 1, max do
+                        if want:sub(i, i) == have:sub(i, i) then
+                                common = common + 1
+                        else
+                                break
+                        end
+                end
+                if common >= 6 then return 2 end
+                return 0
+        end
+
+        local function find_skin_template(skin_name)
+                local hit = template_cache[skin_name]
+                if hit then return hit end
+                local miss = template_miss[skin_name]
+                if miss and (os.clock() - miss.clock) < TEMPLATE_MISS_TTL then return nil end
+                if miss and miss.tries and miss.tries >= 5 then return nil end
+
+                local found, best_score = nil, 0
+
+                -- 1. ItemsListModels: exact, then normalized, then fuzzy
+                local models = ReplicatedStorage:FindFirstChild("ItemsListModels")
+                if models then
+                        found = models:FindFirstChild(skin_name)
+                        if not found then
+                                local want = normalize_skin_name(skin_name)
+                                for _, child in ipairs(models:GetChildren()) do
+                                        local score = skin_name_score(want, normalize_skin_name(child.Name))
+                                        if score > best_score then
+                                                found, best_score = child, score
+                                        end
+                                end
+                        end
+                end
+
+                -- 2. the ItemsList entry itself can carry the model as a child
+                if not found then
+                        local list = ReplicatedStorage:FindFirstChild("ItemsList")
+                        local entry = list and list:FindFirstChild(skin_name)
+                        if entry then
+                                for _, child in ipairs(entry:GetChildren()) do
+                                        if child:IsA("Model") or child:IsA("BasePart") then
+                                                found = child
+                                                break
+                                        end
+                                end
+                        end
+                end
+
+                -- 3. Skins folder
+                if not found then
+                        local skins = ReplicatedStorage:FindFirstChild("Skins")
+                        if skins then
+                                found = skins:FindFirstChild(skin_name)
+                                if not found then
+                                        local want = normalize_skin_name(skin_name)
+                                        for _, child in ipairs(skins:GetChildren()) do
+                                                if skin_name_score(want, normalize_skin_name(child.Name)) >= 3 then
+                                                        found = child
+                                                        break
+                                                end
+                                        end
+                                end
+                        end
+                end
+
+                -- 4. bounded recursive sweep (cached, max 5 tries, 10s apart)
+                if not found then
+                        local ok, rec = pcall(function()
+                                return ReplicatedStorage:FindFirstChild(skin_name, true)
+                        end)
+                        if ok and rec and (rec:IsA("Model") or rec:IsA("BasePart")) then
+                                found = rec
+                        end
+                end
+
+                if found and (found:IsA("Model") or found:IsA("BasePart")) then
+                        template_cache[skin_name] = found
+                        template_miss[skin_name] = nil
+                        return found
+                end
+
+                template_miss[skin_name] = { clock = os.clock(), tries = (miss and miss.tries or 0) + 1 }
+                return nil
+        end
+
+        -- one-time on-screen notice when a template cannot be found anywhere -
+        -- the default knife stays VISIBLE in that case (never hidden), so the
+        -- worst outcome is the vanilla look instead of an invisible knife
+        local missing_skin_notified = {}
+        local function notify_missing_template(skin_name)
+                if missing_skin_notified[skin_name] then return end
+                missing_skin_notified[skin_name] = true
+                pcall(function()
+                        Library.Notification("Knife skin: no model found for '" .. skin_name .. "' - default knife kept visible (report this skin name)", 6)
+                end)
+        end
+
+        local known_skin_names = {
+                Karambit = true, ButterflyKnife = true, IceAxe = true, PlasmaNinjato = true,
+                Greatsword = true, Longsword = true, Cutlass = true, IceDagger = true,
+                M9Fade = true, M9XR7 = true, AnarchyTomahawk = true, FlipKnifeShark = true,
+                Kukri = true, Scythe = true, GoldenDV2 = true
+        }
+
+        -- native swap: re-point the melee ObjectValues in the local inventory
+        -- to the picked melee item (identical logic to the pin.reta build)
+        local function apply_native_melee_skin(skin_name)
+                local pfolder = ReplicatedStorage:FindFirstChild("Players") and ReplicatedStorage.Players:FindFirstChild(LocalPlayer.Name)
+                local inv = pfolder and pfolder:FindFirstChild("Inventory")
+                if not inv then return end
+
+                local target_item = nil
+                if skin_name and skin_name ~= "None" then
+                        local list = ReplicatedStorage:FindFirstChild("ItemsList")
+                        target_item = list and list:FindFirstChild(skin_name)
+                end
+
+                for _, item in ipairs(inv:GetChildren()) do
+                        if item:IsA("ObjectValue") then
+                                local current_ref = item.Value
+
+                                if not original_melee_refs[item.Name] then
+                                        original_melee_refs[item.Name] = current_ref
+                                end
+
+                                local orig_ref = original_melee_refs[item.Name]
+                                local orig_name = orig_ref and orig_ref.Name or ""
+
+                                -- v23.21: melee detection that actually matches this
+                                -- game's ItemsList entries. they carry ItemType / Slot
+                                -- ATTRIBUTES (the skin dropdown list itself is built
+                                -- from them), not a SlotType child - so the old check
+                                -- missed the melee slot entirely unless the name
+                                -- happened to match, the native swap silently did
+                                -- nothing and the game kept equipping the DEFAULT
+                                -- knife first (the reported flash).
+                                local prop = orig_ref and orig_ref:FindFirstChild("ItemProperties")
+                                local slot_type = prop and prop:FindFirstChild("SlotType") and prop.SlotType.Value or ""
+                                local item_type_attr = tostring(prop and prop:GetAttribute("ItemType") or ""):lower()
+                                local slot_attr = tostring(prop and prop:GetAttribute("Slot") or ""):lower()
+                                local lname = orig_name:lower()
+                                local is_melee = (slot_type == "Melee")
+                                        or (item_type_attr:find("melee") ~= nil)
+                                        or (slot_attr:find("melee") ~= nil)
+                                        or (lname:find("knife") ~= nil or lname:find("blade") ~= nil
+                                                or lname:find("cleaver") ~= nil or lname:find("axe") ~= nil
+                                                or lname:find("crowbar") ~= nil or lname:find("karambit") ~= nil
+                                                or lname:find("machete") ~= nil or lname:find("sword") ~= nil
+                                                or lname:find("dagger") ~= nil or lname:find("katana") ~= nil
+                                                or lname:find("ninjato") ~= nil or lname:find("scythe") ~= nil
+                                                or lname:find("kukri") ~= nil or lname:find("cutlass") ~= nil
+                                                or orig_name == "DV2")
+
+                                if is_melee then
+                                        if target_item then
+                                                pcall(function() item.Value = target_item end)
+                                        elseif orig_ref then
+                                                pcall(function() item.Value = orig_ref end)
+                                        end
+                                end
+                        end
+                end
+        end
+
+        -- "is the player actually holding a melee weapon right now" - the same
+        -- three checks as the pin.reta build (EquippedSlot / EquippedTool /
+        -- viewmodel gun-part scan)
+        local function is_holding_melee()
+                local pfolder = ReplicatedStorage:FindFirstChild("Players") and ReplicatedStorage.Players:FindFirstChild(LocalPlayer.Name)
+                local status = pfolder and pfolder:FindFirstChild("Status")
+                local gv = status and status:FindFirstChild("GameplayVariables")
+
+                -- 1. Check EquippedSlot explicitly
+                local eq_slot = gv and gv:FindFirstChild("EquippedSlot")
+                if eq_slot and eq_slot.Value then
+                        local sname = tostring(eq_slot.Value):lower()
+                        if sname:find("back") or sname:find("hip") or sname:find("hotbar") or sname:find("primary") or sname:find("secondary") or sname:find("equipment") then
+                                return false
+                        end
+                        if sname:find("melee") then
+                                return true
+                        end
+                end
+
+                -- 2. Check EquippedTool ItemProperties
+                local eq_tool = gv and gv:FindFirstChild("EquippedTool") and gv.EquippedTool.Value
+                if eq_tool then
+                        local list = ReplicatedStorage:FindFirstChild("ItemsList")
+                        local item_ref = list and list:FindFirstChild(eq_tool.Name)
+                        local props = item_ref and item_ref:FindFirstChild("ItemProperties")
+                        local itype = props and props:GetAttribute("ItemType") or ""
+                        local islot = props and props:GetAttribute("Slot") or ""
+
+                        if itype:lower():find("ranged") or islot:lower():find("back") or islot:lower():find("hip") or islot:lower():find("primary") or islot:lower():find("secondary") or islot:lower():find("hotbar") then
+                                return false
+                        end
+                        if itype:lower():find("melee") or islot:lower():find("melee") then
+                                return true
+                        end
+                end
+
+                -- 3. Check viewmodel item descendants for gun parts
+                local camera = workspace.CurrentCamera
+                local vm = camera and (camera:FindFirstChild("ViewModel") or camera:FindFirstChildOfClass("Model"))
+                local item = vm and vm:FindFirstChild("Item")
+                if not item then return false end
+
+                for _, desc in ipairs(item:GetDescendants()) do
+                        local name = desc.Name:lower()
+                        if name:find("receiver") or name:find("barrel") or name:find("mag") or name:find("slide") or name:find("stock") or name:find("sight") or name:find("muzzle") or name:find("handguard") or name:find("m4") or name:find("ak") or name:find("makarov") or name:find("mosin") or name:find("shotgun") or name:find("front") or name:find("picatinny") or name:find("bolt") then
+                                return false
+                        end
+                end
+
+                return false
+        end
+
+        -- v23.21: saved default-part transparencies. every part the skin pass
+        -- hides remembers its original transparency so the pass can be undone
+        -- without leaving anything invisible (gun detected late, skin switched
+        -- to None, unload).
+        local saved_default_parts = {} -- [item model] = { {part, transparency}, ... }
+
+        local function restore_default_parts(item)
+                local saved = item and saved_default_parts[item]
+                if saved then
+                        for _, entry in ipairs(saved) do
+                                local part = entry[1]
+                                if part and part.Parent then
+                                        pcall(function() part.Transparency = entry[2] end)
+                                end
+                        end
+                        saved_default_parts[item] = nil
+                end
+        end
+
+        -- v23.21: strict melee check - true / false / nil (unknown). same three
+        -- sources as is_holding_melee but it NEVER guesses: when the slot info
+        -- is missing it reports unknown instead of false, and gun-shaped part
+        -- names always win.
+        -- v23.24: gun veto with two name tiers. STRONG gun names (every
+        -- real gun has at least one) veto instantly. WEAK names (slide /
+        -- stock / sight / bolt) only veto when the item carries NO
+        -- melee-shaped part at all - a knife always has a blade / handle /
+        -- guard, so it can never be vetoed by a weak name anymore. the
+        -- over-generic "front" and "ak" names are GONE: they matched
+        -- butterfly-knife handle and arm part names and silently vetoed the
+        -- whole skin pass (the knife then stayed default forever).
+        local GUN_STRONG_NAMES = { "receiver", "barrel", "picatinny", "muzzle", "handguard", "makarov", "mosin", "shotgun", "m4", "mag" }
+        local GUN_WEAK_NAMES = { "slide", "stock", "sight", "bolt" }
+        local MELEE_SHAPE_NAMES = { "blade", "handle", "hilt", "guard", "sheath", "karambit", "butterfly", "machete", "sword", "dagger", "katana", "ninjato", "scythe", "kukri", "cutlass", "cleaver", "dv2", "knife", "melee" }
+        local function item_has_gun_parts(item)
+                if not item then return false end
+                local descendants = item:GetDescendants()
+                local has_strong_gun, has_weak_gun = false, false
+                for _, desc in ipairs(descendants) do
+                        if desc:IsA("BasePart") then
+                                local name = desc.Name:lower()
+                                for _, gname in ipairs(GUN_STRONG_NAMES) do
+                                        if name:find(gname, 1, true) then
+                                                has_strong_gun = true
+                                                break
+                                        end
+                                end
+                                if not has_strong_gun then
+                                        for _, gname in ipairs(GUN_WEAK_NAMES) do
+                                                if name:find(gname, 1, true) then
+                                                        has_weak_gun = true
+                                                        break
+                                                end
+                                        end
+                                end
+                        end
+                end
+                if has_strong_gun then return true end
+                if has_weak_gun then
+                        for _, desc in ipairs(descendants) do
+                                if desc:IsA("BasePart") then
+                                        local name = desc.Name:lower()
+                                        for _, mname in ipairs(MELEE_SHAPE_NAMES) do
+                                                if name:find(mname, 1, true) then
+                                                        return false
+                                                end
+                                        end
+                                end
+                        end
+                        return true
+                end
+                return false
+        end
+
+        local function vm_melee_strict(item)
+                -- v23.23: the item shape is checked FIRST - it never waits for
+                -- replication and gun part names can never be the melee. the
+                -- old order let a slot value outrank a gun-shaped item.
+                if item_has_gun_parts(item) then return false end
+
+                -- v23.23: slot evidence is server-authored and lags the
+                -- viewmodel by a network round trip. negative evidence
+                -- ("primary" / "back" / ranged ...) is only trusted when it was
+                -- written at/after this item appeared - otherwise it describes
+                -- the PREVIOUS equip and must not veto (and delay) the skin
+                -- pass. positive melee evidence stays trusted either way: a
+                -- stale "melee" while a knife item is on screen is still true.
+                local slot_is_fresh = slot_changed_clock >= current_item_clock
+
+                local pfolder = ReplicatedStorage:FindFirstChild("Players") and ReplicatedStorage.Players:FindFirstChild(LocalPlayer.Name)
+                local status = pfolder and pfolder:FindFirstChild("Status")
+                local gv = status and status:FindFirstChild("GameplayVariables")
+
+                -- 1. EquippedSlot, when it is set
+                local eq_slot = gv and gv:FindFirstChild("EquippedSlot")
+                if eq_slot and eq_slot.Value then
+                        local sname = tostring(eq_slot.Value):lower()
+                        if sname:find("melee") then return true end
+                        if slot_is_fresh and (sname:find("back") or sname:find("hip") or sname:find("hotbar") or sname:find("primary") or sname:find("secondary") or sname:find("equipment")) then return false end
+                end
+
+                -- 2. EquippedTool, when it is set (with the native swap working it
+                --    points at the skin item itself - the strongest signal there is)
+                local eq_tool = gv and gv:FindFirstChild("EquippedTool") and gv.EquippedTool.Value
+                if eq_tool then
+                        if selected_skin ~= "None" and eq_tool.Name == selected_skin then
+                                return true
+                        end
+                        local list = ReplicatedStorage:FindFirstChild("ItemsList")
+                        local item_ref = list and list:FindFirstChild(eq_tool.Name)
+                        local props = item_ref and item_ref:FindFirstChild("ItemProperties")
+                        local itype = tostring(props and props:GetAttribute("ItemType") or ""):lower()
+                        local islot = tostring(props and props:GetAttribute("Slot") or ""):lower()
+                        if itype:find("melee") or islot:find("melee") then return true end
+                        if slot_is_fresh and (itype:find("ranged") or islot:find("back") or islot:find("hip") or islot:find("primary") or islot:find("secondary") or islot:find("hotbar") or itype:find("throw") or itype:find("med") or itype:find("consume") or itype:find("food")) then return false end
+                end
+
+                return nil
+        end
+
+        -- v23.21: decisive gate for the skin pass. the old is_holding_melee()
+        -- needs EquippedSlot / EquippedTool info that can arrive AFTER the
+        -- viewmodel builds - during that window it returned false, the pass
+        -- skipped, and the default knife rendered until the 0.1s poller caught
+        -- up (the reported flash). when the strict check is unknown, the gate
+        -- concludes from the item itself: a viewmodel item with no gun part
+        -- names while a skin is picked is the melee.
+        local function vm_melee_pass_gate(item)
+                local strict = vm_melee_strict(item)
+                if strict ~= nil then return strict end
+                return true
+        end
+
+
+        -- destroy every cloned skin container from the viewmodel item
+        local function destroy_skin_containers(item)
+                local destroyed_any = false
+                for _, child in ipairs(item:GetChildren()) do
+                        if child:IsA("Model") and (known_skin_names[child.Name] or child.Name == last_applied or child.Name == selected_skin or child:FindFirstChild("SkinToVMWeld", true)) then
+                                child:Destroy()
+                                destroyed_any = true
+                        end
+                end
+                return destroyed_any
+        end
+
+        -- the shared per-item pass: hide the default knife parts, ensure the
+        -- cloned skin model is welded into the viewmodel Item, keep every skin
+        -- part visible + scaled. called by the event watchers (instant) and by
+        -- the fallback poller.
+        -- the shared per-item pass: hide the default knife parts, ensure the
+        -- cloned skin model is welded into the viewmodel Item, keep every skin
+        -- part visible + scaled. called by the event watchers (instant) and by
+        -- the fallback poller.
+        -- v23.24: template comes from the multi-source resolver, the weld root
+        -- falls back through ItemRoot -> PrimaryPart -> first BasePart, nested
+        -- game-native melee models are hidden (and saved) too, and NOTHING is
+        -- hidden until a template actually exists - so a missing model can
+        -- never leave an invisible knife, only the vanilla default knife.
+        local function apply_skin_to_item(item, skin_name)
+                if not item then return end
+
+                -- v23.24: resolve the weld root first - without it there is
+                -- nothing to weld to and nothing to hide
+                local item_root = item:FindFirstChild("ItemRoot")
+                if not (item_root and item_root:IsA("BasePart")) then
+                        item_root = item.PrimaryPart or nil
+                end
+                if not (item_root and item_root:IsA("BasePart")) then
+                        for _, child in ipairs(item:GetChildren()) do
+                                if child:IsA("BasePart") then
+                                        item_root = child
+                                        break
+                                end
+                        end
+                end
+                if not (item_root and item_root:IsA("BasePart")) then
+                        if knife_debug then
+                                pcall(function()
+                                        print("[moneyblox knife] no weld root in '" .. item.Name .. "' (children: " .. tostring(#item:GetChildren()) .. ")")
+                                end)
+                        end
+                        return
+                end
+
+                -- v23.24: multi-source template resolve (ItemsListModels exact
+                -- / normalized / fuzzy, ItemsList entry child, Skins folder,
+                -- bounded recursive sweep - all cached). the old single-folder
+                -- exact-name lookup silently gave up when the picked name and
+                -- the model name disagreed (Butterfly Zenith vs ButterflyKnife)
+                -- and the default knife stayed visible forever.
+                local template = find_skin_template(skin_name)
+                if not template then
+                        restore_default_parts(item)
+                        notify_missing_template(skin_name)
+                        return
+                end
+
+                -- v23.20: remove any stale skin container from a previous pick
+                -- (containers we welded in always carry the SkinToVMWeld mark)
+                for _, child in ipairs(item:GetChildren()) do
+                        if child:IsA("Model") and child.Name ~= skin_name and (known_skin_names[child.Name] or child.Name == last_applied or child:FindFirstChild("SkinToVMWeld", true)) then
+                                child:Destroy()
+                        end
+                end
+
+                -- hide the default knife: direct BasePart children (as before)
+                -- PLUS BaseParts inside nested game-native melee models - after
+                -- the native swap the game can build its own model (e.g.
+                -- "Butterfly Zenith") inside the Item, which must not render
+                -- next to our clone. every hide saves the original transparency
+                -- first so the pass can always be undone cleanly.
+                local saved = saved_default_parts[item]
+                if not saved then
+                        saved = {}
+                        saved_default_parts[item] = saved
+                end
+                local function hide_part(part)
+                        if part.Transparency < 1 then
+                                local already_saved = false
+                                for _, entry in ipairs(saved) do
+                                        if entry[1] == part then
+                                                already_saved = true
+                                                break
+                                        end
+                                end
+                                if not already_saved then
+                                        saved[#saved + 1] = { part, part.Transparency }
+                                end
+                        end
+                        part.Transparency = 1
+                end
+                for _, child in ipairs(item:GetChildren()) do
+                        if child:IsA("BasePart") and child.Name ~= skin_name then
+                                hide_part(child)
+                        elseif child:IsA("Model") and child.Name ~= skin_name then
+                                local mname = child.Name:lower()
+                                local looks_melee = false
+                                for _, mword in ipairs(MELEE_SHAPE_NAMES) do
+                                        if mname:find(mword, 1, true) then
+                                                looks_melee = true
+                                                break
+                                        end
+                                end
+                                if looks_melee and not child:FindFirstChild("SkinToVMWeld", true) then
+                                        for _, desc in ipairs(child:GetDescendants()) do
+                                                if desc:IsA("BasePart") then
+                                                        hide_part(desc)
+                                                end
+                                        end
+                                end
+                        end
+                end
+
+                -- ensure cloned skin model container exists inside item
+                local skin_container = item:FindFirstChild(skin_name)
+                if not skin_container then
+                        local clone
+                        if template:IsA("Model") then
+                                clone = template:Clone()
+                        else
+                                -- BasePart template: wrap it in a Model so the
+                                -- container naming / cleanup logic stays identical
+                                clone = Instance.new("Model")
+                                local wrapped = template:Clone()
+                                wrapped.Name = "SkinBlade"
+                                wrapped.Parent = clone
+                        end
+                        clone.Name = skin_name
+
+                        -- v23.24: keep the clone inert - the native swap already
+                        -- makes the game run its own item scripts natively, the
+                        -- cloned copy must never double-run them
+                        for _, desc in ipairs(clone:GetDescendants()) do
+                                if desc:IsA("BaseScript") or desc:IsA("ModuleScript") then
+                                        desc:Destroy()
+                                end
+                        end
+
+                        local clone_root = clone:FindFirstChild("ItemRoot")
+                        if not (clone_root and clone_root:IsA("BasePart")) then
+                                clone_root = clone.PrimaryPart
+                        end
+                        if not (clone_root and clone_root:IsA("BasePart")) then
+                                for _, desc in ipairs(clone:GetChildren()) do
+                                        if desc:IsA("BasePart") then
+                                                clone_root = desc
+                                                break
+                                        end
+                                end
+                        end
+
+                        if clone_root and clone_root:IsA("BasePart") then
+                                pcall(function() clone:PivotTo(item_root.CFrame) end)
+
+                                local vm_weld = Instance.new("WeldConstraint")
+                                vm_weld.Name = "SkinToVMWeld"
+                                vm_weld.Part0 = clone_root
+                                vm_weld.Part1 = item_root
+                                vm_weld.Parent = clone_root
+                        end
+
+                        clone.Parent = item
+                        skin_container = clone
+                end
+
+                -- make sure all visual parts in cloned skin container are visible & scaled
+                if skin_container then
+                        local mult = knife_scale
+                        for _, desc in ipairs(skin_container:GetDescendants()) do
+                                if desc:IsA("BasePart") and desc.Name ~= "ItemRoot" then
+                                        desc.Transparency = 0
+                                        if not desc:GetAttribute("BaseSize") then
+                                                desc:SetAttribute("BaseSize", desc.Size)
+                                        end
+                                        local base_size = desc:GetAttribute("BaseSize")
+                                        if base_size then
+                                                local target_size = Vector3.new(base_size.X * mult, base_size.Y * mult, base_size.Z * mult)
+                                                if (desc.Size - target_size).Magnitude > 0.001 then
+                                                        pcall(function() desc.Size = target_size end)
+                                                end
+                                        end
+                                elseif desc:IsA("BasePart") and desc.Name == "ItemRoot" then
+                                        desc.Transparency = 1
+                                end
+                        end
+
+                        if knife_debug then
+                                pcall(function()
+                                        local visible_parts = 0
+                                        for _, desc in ipairs(skin_container:GetDescendants()) do
+                                                if desc:IsA("BasePart") and desc.Name ~= "ItemRoot" and desc.Transparency < 1 then
+                                                        visible_parts = visible_parts + 1
+                                                end
+                                        end
+                                        print("[moneyblox knife] applied '" .. skin_name .. "' (template '" .. template.Name .. "') visible parts: " .. tostring(visible_parts))
+                                end)
+                        end
+                end
+        end
+
+        -- v23.20: event-driven instant apply. previously the whole pass ran on a
+        -- 0.2s poller, so on every equip the DEFAULT knife rendered for up to
+        -- 0.2s before the skin popped in (the "bugs as the normal knife first,
+        -- then changes" report). now the moment the viewmodel Item appears -
+        -- and the moment any default part is added to it - the pass runs in
+        -- the same frame, before the next render step, so the default knife
+        -- never becomes visible at all.
+        local vm_connection, vm_item_connection, camera_connection, camera_changed_connection, item_repop_connection
+        local function disconnect_skin_watchers()
+                for _, conn in ipairs({ vm_connection, vm_item_connection, camera_connection, camera_changed_connection, item_repop_connection }) do
+                        if conn then pcall(function() conn:Disconnect() end) end
+                end
+                vm_connection, vm_item_connection, camera_connection, camera_changed_connection, item_repop_connection = nil, nil, nil, nil, nil
+        end
+
+        -- is this part one of ours (inside the cloned skin container)? walk up
+        -- to the direct child of Item and compare names
+        local function part_is_skin(desc, item, skin_name)
+                local top = desc
+                while top.Parent and top.Parent ~= item do
+                        top = top.Parent
+                end
+                return top ~= desc and top.Name == skin_name
+        end
+
+        local function watch_item_model(item)
+                if vm_item_connection then
+                        pcall(function() vm_item_connection:Disconnect() end)
+                        vm_item_connection = nil
+                end
+                if not item then return end
+
+                -- v23.23: mark this item as "just appeared" so vm_melee_strict
+                -- knows any slot evidence written earlier is stale
+                current_item = item
+                current_item_clock = os.clock()
+
+                -- the item can already hold the default parts when it appears:
+                -- run the pass right away. v23.21: decisive gate - does NOT
+                -- wait for slot info that can arrive after the viewmodel
+                -- builds (that wait was the flash). v23.23: the gate can no
+                -- longer be talked out of it by STALE slot values either
+                -- (that residual wait was the slow switch).
+                -- v23.24: the pass is retried on the next two heartbeats as
+                -- well - the game can stream the ItemRoot / default parts in
+                -- over several frames and the very first pass can run before
+                -- they exist (then nothing was hidden and nothing was welded).
+                if selected_skin ~= "None" and vm_melee_pass_gate(item) then
+                        pcall(apply_skin_to_item, item, selected_skin)
+                end
+                if selected_skin ~= "None" then
+                        for retry = 1, 2 do
+                                task.delay(retry / 30, function()
+                                        if item.Parent and selected_skin ~= "None" and vm_melee_pass_gate(item) then
+                                                pcall(apply_skin_to_item, item, selected_skin)
+                                        end
+                                end)
+                        end
+                end
+
+                vm_item_connection = item.DescendantAdded:Connect(function(desc)
+                        if not desc:IsA("BasePart") then return end
+                        if selected_skin == "None" then return end
+
+                        -- parts that belong to our cloned skin container stay visible
+                        if part_is_skin(desc, item, selected_skin) then
+                                desc.Transparency = 0
+                                return
+                        end
+
+                        if not vm_melee_pass_gate(item) then return end
+
+                        -- default knife part added: hide it the same frame, before
+                        -- it can ever render, and make sure the skin is welded in.
+                        -- v23.24: the original transparency is SAVED first - parts
+                        -- hidden here used to bypass saved_default_parts, so a
+                        -- later restore (missing template, skin -> None, unload)
+                        -- left them invisible forever (the "knife disappeared"
+                        -- shape of the bug seen in the user's clip).
+                        local saved = saved_default_parts[item]
+                        if not saved then
+                                saved = {}
+                                saved_default_parts[item] = saved
+                        end
+                        if desc.Transparency < 1 then
+                                local already_saved = false
+                                for _, entry in ipairs(saved) do
+                                        if entry[1] == desc then
+                                                already_saved = true
+                                                break
+                                        end
+                                end
+                                if not already_saved then
+                                        saved[#saved + 1] = { desc, desc.Transparency }
+                                end
+                        end
+                        desc.Transparency = 1
+                        if desc.Name == "ItemRoot" or not item:FindFirstChild(selected_skin) then
+                                pcall(apply_skin_to_item, item, selected_skin)
+                        end
+                end)
+
+                -- v23.23: the game can REPOPULATE the same Item instance on a
+                -- re-equip instead of building a new one - refresh the birth
+                -- clock when a new default part arrives so slot evidence from
+                -- the previous equip keeps counting as stale
+                if item_repop_connection then
+                        pcall(function() item_repop_connection:Disconnect() end)
+                        item_repop_connection = nil
+                end
+                item_repop_connection = item.ChildAdded:Connect(function(child)
+                        if child:IsA("BasePart") and child.Name ~= selected_skin then
+                                current_item_clock = os.clock()
+                        end
+                end)
+
+                -- v23.24: one-line debug trace per item instance (toggle:
+                -- Visuals > Misc > Local > "Knife skin debug") - shows the
+                -- exact viewmodel structure and gate result in the F9 console
+                -- so a remaining case can be reported with one screenshot
+                if knife_debug then
+                        pcall(function()
+                                local names = {}
+                                for _, child in ipairs(item:GetChildren()) do
+                                        names[#names + 1] = child.Name .. "(" .. child.ClassName .. ")"
+                                end
+                                print("[moneyblox knife] item '" .. item.Name .. "' children: " .. table.concat(names, ", ") .. " | gate=" .. tostring(vm_melee_pass_gate(item)) .. " | skin=" .. tostring(selected_skin))
+                        end)
+                end
+        end
+
+        local function watch_viewmodel(viewmodel)
+                if vm_connection then
+                        pcall(function() vm_connection:Disconnect() end)
+                        vm_connection = nil
+                end
+                if not viewmodel then return end
+
+                local item = viewmodel:FindFirstChild("Item")
+                if item then
+                        watch_item_model(item)
+                end
+                vm_connection = viewmodel.ChildAdded:Connect(function(child)
+                        if child.Name == "Item" then
+                                watch_item_model(child)
+                        end
+                end)
+        end
+
+        local function watch_camera()
+                if camera_connection then
+                        pcall(function() camera_connection:Disconnect() end)
+                        camera_connection = nil
+                end
+                local camera = workspace.CurrentCamera
+                if not camera then return end
+
+                watch_viewmodel(camera:FindFirstChild("ViewModel") or camera:FindFirstChildOfClass("Model"))
+                camera_connection = camera.ChildAdded:Connect(function(child)
+                        if child:IsA("Model") then
+                                watch_viewmodel(child)
+                        end
+                end)
+        end
+
+        watch_camera()
+        camera_changed_connection = workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+                task.defer(watch_camera)
+        end)
+
+        -- v23.23: forward declarations - the slot watcher fires the pass and
+        -- the pass re-binds the watcher, so they reference each other
+        local run_skin_pass, watch_slot_values
+
+        -- v23.23: the moment the server slot values (EquippedSlot / EquippedTool)
+        -- change, run the pass immediately instead of waiting up to 0.1s for the
+        -- poller. half two of the slow-switch fix: the gate no longer BLOCKS on
+        -- stale values (half one), and the frame the fresh value lands the skin
+        -- is applied (or the gun viewmodel is restored) instantly.
+        local slot_watcher_connections = {}
+        watch_slot_values = function()
+                for _, conn in ipairs(slot_watcher_connections) do
+                        pcall(function() conn:Disconnect() end)
+                end
+                slot_watcher_connections = {}
+                local pfolder = ReplicatedStorage:FindFirstChild("Players") and ReplicatedStorage.Players:FindFirstChild(LocalPlayer.Name)
+                local gv = pfolder and pfolder:FindFirstChild("Status") and pfolder.Status:FindFirstChild("GameplayVariables")
+                if not gv then return end
+                for _, value_name in ipairs({ "EquippedSlot", "EquippedTool" }) do
+                        local obj = gv:FindFirstChild(value_name)
+                        if obj then
+                                slot_watcher_connections[#slot_watcher_connections + 1] = obj:GetPropertyChangedSignal("Value"):Connect(function()
+                                        slot_changed_clock = os.clock()
+                                        task.defer(function()
+                                                pcall(run_skin_pass)
+                                        end)
+                                end)
+                        end
+                end
+        end
+        watch_slot_values()
+
+        -- shared pass used by the fallback poller (respawn re-apply + cleanup)
+        run_skin_pass = function()
+                -- v23.23: keep trying to bind the slot watchers until the
+                -- player's replicated status folder exists (spawn-time)
+                if #slot_watcher_connections == 0 then
+                        pcall(watch_slot_values)
+                end
+
+                -- respawn re-apply: a new life gets a fresh inventory, so
+                -- the native swap runs again for the new melee refs
+                if selected_skin ~= "None" and LocalPlayer.Character ~= applied_character then
+                        applied_character = LocalPlayer.Character
+                        pcall(apply_native_melee_skin, selected_skin)
+                end
+
+                -- v23.24: switching the skin back to "None" used to clean the
+                -- clone up only when a GUN got equipped (the gate-false branch
+                -- below) - while a knife was held the skin stayed visible with
+                -- the refs already restored. the cleanup now runs the moment
+                -- the flag is set, same frame, knife or gun held.
+                if selected_skin == "None" and cleanup_pending then
+                        cleanup_pending = false
+                        if item then
+                                destroy_skin_containers(item)
+                                restore_default_parts(item)
+                                if item_root and item_root:IsA("BasePart") then
+                                        item_root.Transparency = 1
+                                end
+                        end
+                        return
+                end
+
+                if selected_skin == "None" then return end
+
+                local camera = workspace.CurrentCamera
+                local viewmodel = camera and (camera:FindFirstChild("ViewModel") or camera:FindFirstChildOfClass("Model"))
+                local item = viewmodel and viewmodel:FindFirstChild("Item")
+                local item_root = item and item:FindFirstChild("ItemRoot")
+
+                if not vm_melee_pass_gate(item) then
+                        if item then
+                                local destroyed_any = destroy_skin_containers(item)
+                                if destroyed_any then
+                                        if selected_skin == "None" then
+                                                cleanup_pending = false
+                                        end
+                                        -- v23.21: put the hidden default parts back too -
+                                        -- destroying the containers alone left them
+                                        -- invisible
+                                        restore_default_parts(item)
+                                        if item_root and item_root:IsA("BasePart") then
+                                                item_root.Transparency = 1
+                                        end
+                                end
+                        end
+                        return
+                end
+
+                if selected_skin == "None" then return end
+
+                if item then
+                        apply_skin_to_item(item, selected_skin)
+                end
+        end
+
+        -- fallback poller (tightened 0.2s -> 0.1s): the event watchers above do
+        -- the instant work, this catches anything they can miss (late
+        -- EquippedSlot updates, scale slider changes, respawn edge cases)
+        local last_skin_pass = 0
+        cheat.utility.new_renderstepped(function()
+                local now = os.clock()
+                if (now - last_skin_pass) < 0.1 then return end
+                last_skin_pass = now
+
+                pcall(run_skin_pass)
+        end)
+
+        -- unload: refs go back to their originals and the cloned containers are
+        -- destroyed, so unload returns the inventory + viewmodel to vanilla
+        cheat.utility.on_unload(function()
+                selected_skin = "None"
+                -- v23.20: stop the event-driven watchers too
+                pcall(disconnect_skin_watchers)
+                cleanup_pending = false
+                pcall(function()
+                        local pfolder = ReplicatedStorage:FindFirstChild("Players") and ReplicatedStorage.Players:FindFirstChild(LocalPlayer.Name)
+                        local inv = pfolder and pfolder:FindFirstChild("Inventory")
+                        if inv then
+                                for _, item in ipairs(inv:GetChildren()) do
+                                        if item:IsA("ObjectValue") and original_melee_refs[item.Name] then
+                                                pcall(function() item.Value = original_melee_refs[item.Name] end)
+                                        end
+                                end
+                        end
+                end)
+                pcall(function()
+                        local camera = workspace.CurrentCamera
+                        local viewmodel = camera and (camera:FindFirstChild("ViewModel") or camera:FindFirstChildOfClass("Model"))
+                        local item = viewmodel and viewmodel:FindFirstChild("Item")
+                        if item then
+                                -- v23.21: restore the hidden default parts as well
+                                restore_default_parts(item)
+                                destroy_skin_containers(item)
+                        end
+                end)
+                table.clear(original_melee_refs)
+        end)
+
+        -- ui: Visuals > Misc > Local (the same section the Gun changer / Arm
+        -- changer / Viewmodel changer live in). the picker offers the same
+        -- melee list as the pin.reta build, extended with whatever melee
+        -- entries this game's ItemsList actually carries.
+        local melee_values = {"None"}
+        do
+                local seen = {None = true}
+                local list = ReplicatedStorage:FindFirstChild("ItemsList")
+                if list then
+                        for _, entry in ipairs(list:GetChildren()) do
+                                local props = entry:FindFirstChild("ItemProperties")
+                                local itype = props and tostring(props:GetAttribute("ItemType") or ""):lower() or ""
+                                local islot = props and tostring(props:GetAttribute("Slot") or ""):lower() or ""
+                                local lname = entry.Name:lower()
+                                local named = lname:find("knife") or lname:find("cleaver") or lname:find("axe") or lname:find("crowbar") or lname:find("karambit") or entry.Name == "DV2"
+                                if not seen[entry.Name] and (itype:find("melee") or islot:find("melee") or named) then
+                                        seen[entry.Name] = true
+                                        melee_values[#melee_values + 1] = entry.Name
+                                end
+                        end
+                end
+                -- pin.reta fallback list: entries the local ItemsList does not
+                -- carry are appended so the picker still offers them
+                for _, name in ipairs({"Karambit", "ButterflyKnife", "IceAxe", "PlasmaNinjato", "Greatsword", "Longsword", "Cutlass", "IceDagger", "M9Fade", "M9XR7", "AnarchyTomahawk", "FlipKnifeShark", "Kukri", "Scythe", "GoldenDV2"}) do
+                        if not seen[name] then
+                                seen[name] = true
+                                melee_values[#melee_values + 1] = name
+                        end
+                end
+        end
+
+        lclsec:Dropdown({Name = "Knife skin", Values = melee_values, Value = "None", Flag = "knife_skin", Multi = false, Callback = function(str)
+                local next_skin = str or "None"
+                if next_skin == selected_skin then return end
+                selected_skin = next_skin
+                -- v23.20: preload the skin model textures the moment it is
+                -- picked, so the equipped knife never renders black/untextured
+                -- (the clone shares the template's asset refs)
+                if next_skin ~= "None" then
+                        -- v23.24: resolve + preload through the SAME multi-source
+                        -- resolver the pass uses - this also warms the resolver
+                        -- cache for the pick, so the first equip of this skin
+                        -- can never miss the template lookup
+                        task.spawn(function()
+                                local resolved = find_skin_template(next_skin)
+                                if resolved then
+                                        pcall(function()
+                                                game:GetService("ContentProvider"):PreloadAsync({resolved})
+                                        end)
+                                else
+                                        notify_missing_template(next_skin)
+                                end
+                        end)
+                end
+                if selected_skin == "None" then
+                        -- refs go back instantly; the cloned viewmodel containers
+                        -- are cleaned by the next pass (cleanup_pending)
+                        cleanup_pending = true
+                        pcall(apply_native_melee_skin, "None")
+                        -- v23.23: run the cleanup pass the SAME frame instead of
+                        -- waiting up to 0.1s for the poller
+                        pcall(run_skin_pass)
+                else
+                        cleanup_pending = false
+                        applied_character = nil
+                        last_applied = next_skin
+                        pcall(apply_native_melee_skin, selected_skin)
+                        -- v23.23: run the skin pass the SAME frame - switching
+                        -- skins while the knife is already out swaps instantly
+                        -- instead of waiting for the poller tick
+                        pcall(run_skin_pass)
+                end
+        end})
+        -- knife scale runs in the background (no ui control): knife_scale stays at its default 1.0x
+        -- (knife_debug stays false - the debug toggle was removed from the ui)
 end
 
 -- v22.8: autoload config (SaveManager style). runs in its own task AFTER
@@ -15902,7 +16846,9 @@ do
 
         mon50_connection = workspace.DescendantAdded:Connect(watch_descendant)
 
-        monsec:Toggle({Name = "AntiMine", Value = false, Flag = "mon50_bypass_enabled", Callback = function(bool)
+        -- the AntiMine toggle itself is created above "Gun changer" (Visuals > Misc > Local);
+        -- its callback forwards here once this block is built
+        cheat.antimine_set = function(bool)
                 mon50_enabled = bool
                 if bool then
                         -- ONE workspace snapshot, taken once when the toggle
@@ -15918,7 +16864,7 @@ do
                         pcall(restore_mines)
                         
                 end
-        end})
+        end
 
         -- the heartbeat does two cheap things:
         --   1. chews through the toggle-on snapshot ~5000 entries per frame
@@ -17345,14 +18291,16 @@ do
 end
 
 --------------------------------------------------------------------------------------
--- v24.2 (per request): the three new "Local" functions (Visuals > Misc > Local)
---   * "Auto refill mag" - the refill LOOP already existed in this build (the
---     Combat-side task.spawn that pushes a compatible ammo box into the loaded
---     magazine through the InventoryMove remote every 0.5s) but it read
---     cheat.auto_refill_mag and NOTHING ever created that toggle: the function
---     was invisible in the menu and could never be turned on. the toggle below
---     drives the existing flag. new config flag "auto_refill_mag" - appended at
---     the very END of the ui build so no existing element id moved (configs safe).
+-- v24.4 (this build): the three "Local" functions (Misc > Misc > Local)
+--   * "Auto refill mag" - the refill engine is now the v23.30 rebuild ported
+--     from the second script: every 0.5s it walks EVERY container of the local
+--     player's replicated Inventory, finds every magazine (LoadedAmmo / SlotType
+--     / ItemType / Mag / Drum / AmmoBox names) and moves the first compatible
+--     ammo stack into every mag below its real max through the InventoryMove
+--     remote - no equipped weapon required, no hardcoded 30-round fallback
+--     (see the Combat-side heartbeat loop built at the fps hooks). the toggle
+--     below drives cheat.auto_refill_mag. same config flag as before (configs
+--     safe).
 --   * "No melee cooldown" + "Melee reach" - while the equipped weapon is a melee
 --     item (fps_object.useModuleName == "MeleeWeaponDefault" - the exact check
 --     the auto-shoot loop uses), the rate / reach fields on the live fps_object
@@ -17366,144 +18314,34 @@ end
 do
         local mlsec = ui.sections.visuals_local
 
-        cheat.no_melee_cooldown = false
-        cheat.melee_reach = false
-        cheat.melee_reach_extra = 4
+        -- (the "Auto refill mag" toggle now lives right under AntiMine, above Gun changer)
 
-        -- auto refill mag: drives the existing loop (see the Combat > Gun mods
-        -- task.spawn that fires inventorymove_remote while cheat.auto_refill_mag)
-        mlsec:Toggle({Name = "Auto refill mag", Value = false, Flag = "auto_refill_mag", Callback = function(bool)
-                cheat.auto_refill_mag = bool
+        -- Remove animations (Misc > Anti-aim > Animation): stops every animation
+        -- track playing on the local character's Animator (viewmodel / equip
+        -- tracks are left alone)
+        cheat.remove_animations = false
+        ui.sections.antiaim_animations:Toggle({Name = "Remove animations", Value = false, Flag = "remove_animations", Callback = function(bool)
+                cheat.remove_animations = bool
         end})
-
-        -- melee patch helpers -------------------------------------------------
-        local COOLDOWN_PATTERNS = { "cooldown", "firerate", "swingrate", "attackrate", "swingcd", "attackcd", "usecd" }
-        local REACH_PATTERNS = { "reach", "range", "distance", "dist" }
-        -- field names that must never be touched by either patch
-        local SKIP_PATTERNS = { "damage", "ammo", "magazine", "bullet", "reload", "equip", "health", "interaction", "despawn", "lifetime", "streaming" }
-
-        local function name_matches(name, patterns)
-                name = string.lower(tostring(name))
-                for _, p in patterns do
-                        if string.find(name, p, 1, true) then
-                                return true
-                        end
-                end
-                return false
-        end
-
-        local patched_objects = {}   -- [object] = { [field] = original_value }
-        local patched_root = nil     -- the fps_object currently patched
-
-        local function restore_all()
-                for obj, fields in patched_objects do
-                        if type(obj) == "table" then
-                                for field, value in fields do
-                                        pcall(function()
-                                                obj[field] = value
-                                        end)
-                                end
-                        end
-                end
-                table.clear(patched_objects)
-                patched_root = nil
-        end
-
-        -- patch every matching numeric field: rate fields -> 0.01, reach fields
-        -- -> saved base + extra. the base is saved ONCE (first patch), so repeated
-        -- passes never drift (base + extra every frame instead of growing).
-        local function patch_target(target, is_cooldown_pass, extra)
-                if type(target) ~= "table" then
-                        return
-                end
-                for field, value in target do
-                        if type(field) == "string" and type(value) == "number" and not name_matches(field, SKIP_PATTERNS) then
-                                local saved = patched_objects[target]
-                                if saved == nil then
-                                        saved = {}
-                                        patched_objects[target] = saved
-                                end
-                                if is_cooldown_pass then
-                                        if value > 0 and value <= 3 and name_matches(field, COOLDOWN_PATTERNS) then
-                                                if saved[field] == nil then
-                                                        saved[field] = value
-                                                end
-                                                target[field] = 0.01
-                                        end
-                                elseif value > 0 and value <= 64 and name_matches(field, REACH_PATTERNS) then
-                                        if saved[field] == nil then
-                                                saved[field] = value
-                                        end
-                                        target[field] = saved[field] + extra
-                                end
-                        end
-                end
-        end
-
         cheat.utility.new_heartbeat(LPH_NO_VIRTUALIZE(function()
-                -- pcall: the heartbeat driver does not guard callbacks - one error
-                -- here would skip every OTHER heartbeat feature for this frame
-                local ok, err = pcall(function()
-                        local want = cheat.no_melee_cooldown or cheat.melee_reach
-                        local fps = project_delta.fps_object
-                        local is_melee = type(fps) == "table" and fps.useModuleName == "MeleeWeaponDefault"
-
-                        if not want or not is_melee then
-                                if patched_root ~= nil then
-                                        restore_all()
-                                end
-                                return
-                        end
-
-                        if patched_root ~= fps then
-                                restore_all()
-                                patched_root = fps
-                        end
-
-                        if cheat.no_melee_cooldown then
-                                patch_target(fps, true)
-                                patch_target(fps.itemProperties, true)
-                        end
-                        if cheat.melee_reach then
-                                patch_target(fps, false, cheat.melee_reach_extra)
-                                patch_target(fps.itemProperties, false, cheat.melee_reach_extra)
+                if not cheat.remove_animations then return end
+                pcall(function()
+                        local char = LocalPlayer.Character
+                        local hum = char and char:FindFirstChildOfClass("Humanoid")
+                        local animator = hum and hum:FindFirstChildOfClass("Animator")
+                        if not animator then return end
+                        for _, track in animator:GetPlayingAnimationTracks() do
+                                track:Stop(0)
                         end
                 end)
-                if not ok and not cheat.melee_patch_reported then
-                        cheat.melee_patch_reported = true
-                        pcall(function()
-                                Library.Notification("Melee patch error: " .. tostring(err), 4)
-                        end)
-                end
         end))
 
-        local melee_reach_slider = nil
-        mlsec:Toggle({Name = "No melee cooldown", Value = false, Flag = "no_melee_cooldown", Callback = function(bool)
-                cheat.no_melee_cooldown = bool
-                if not bool then
-                        restore_all()
-                end
-        end})
-        mlsec:Toggle({Name = "Melee reach", Value = false, Flag = "melee_reach", Callback = function(bool)
-                cheat.melee_reach = bool
-                local vis = bool and true or false
-                if melee_reach_slider then melee_reach_slider.State(vis) end
-                if not bool then
-                        restore_all()
-                end
-        end})
-        melee_reach_slider = mlsec:Slider({Name = "Reach (studs)", Min = 1, Max = 15, Float = 1, Value = 4, Flag = "melee_reach_extra", Suffix = "", Callback = function(int)
-                cheat.melee_reach_extra = int
-        end})
-        melee_reach_slider.State(false)
-
         cheat.utility.on_unload(function()
-                cheat.no_melee_cooldown = false
-                cheat.melee_reach = false
                 cheat.auto_refill_mag = false
-                pcall(restore_all)
+                cheat.remove_animations = false
         end)
 end
+
 (getgenv and getgenv() or _G).Unload = function()
         Library.Unload()
 end

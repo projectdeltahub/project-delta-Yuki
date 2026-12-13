@@ -1,3 +1,14 @@
+-- moneyblox | v23.42 (per request):
+--   * new big tab "INVENTORY" (like Combat) - the whole INVENTORY subtab moved
+--     into it. Inventory viewer: guns always listed first, Icon Scale is now
+--     fixed at 0.65 with no ui element, Enable Dragging / Background / Border /
+--     Accent / Glow / Glow Intensity removed.
+--   * Avatar changer, Speedhack auto speed + offset, Jumphack + height, Ignore
+--     water, Moderator detector, No melee cooldown, Melee reach, Knife skin
+--     debug and Raid info removed. Knife scale has no ui element (default).
+--   * Auto refill mag now sits directly under AntiMine. Speedhack speed max
+--     21.2. Force render distance max 3000. Watermark can be dragged with the
+--     mouse and is drawn under the notifications (Show current Reports).
 -- moneyblox | v23.41 (round 16, this build, per request):
 --   * FIX the 1-5s freezes ("มีบางช่วงค้าง 1-5 วิ"): the v23.40 feed-payload
 --     harvester walked EVERY quest remote push on the MAIN thread
@@ -2291,6 +2302,7 @@ local Library, Utility = LPH_JIT(function()
         -- old-style notification stack (top left, rich text capable)
         local NotificationHolder = Utility.New("Frame", {
                 Name = "leftholder",
+                ZIndex = 5, -- notifications (Show current Reports ...) always draw OVER the watermark
                 BorderColor3 = Color3.fromRGB(0, 0, 0),
                 Position = UDim2.new(0, 0, 0, 60),
                 BorderSizePixel = 0,
@@ -2395,7 +2407,7 @@ local Library, Utility = LPH_JIT(function()
                 }
                 local holder = Utility.New("Frame", {
                         Name = "watermark",
-                        Position = UDim2.new(0, 5, 0, 60),
+                        Position = UDim2.new(0, 0, 0, 0),
                         BorderColor3 = Color3.fromRGB(0, 0, 0),
                         BorderSizePixel = 0,
                         AutomaticSize = Enum.AutomaticSize.XY,
@@ -2410,30 +2422,85 @@ local Library, Utility = LPH_JIT(function()
                 -- lets other overlays (the checker toasts) stay glued below it while
                 -- it moves.
                 Library.WatermarkHolder = holder
+                local wm_base = Vector2.new(0, 0) -- where the watermark sits when no notification is showing (updated by dragging)
+                -- the position is saved in the config (flags menu_watermark_x / _y):
+                -- wherever the watermark was dragged to is loaded back with the config
+                local function wm_store()
+                        Library.Flags["menu_watermark_x"] = wm_base.X
+                        Library.Flags["menu_watermark_y"] = wm_base.Y
+                end
+                wm_store()
+                local function wm_load(x, y)
+                        local vp = ScreenGuiPopups.AbsoluteSize
+                        if vp.X > 0 and vp.Y > 0 then
+                                x = math.clamp(x, 0, math.max(0, vp.X - holder.AbsoluteSize.X))
+                                y = math.clamp(y, 0, math.max(0, vp.Y - holder.AbsoluteSize.Y))
+                        end
+                        wm_base = Vector2.new(math.floor(x), math.floor(y))
+                        wm_store()
+                end
+                Library.ConfigFlags["menu_watermark_x"] = function(v)
+                        if type(v) == "number" then wm_load(v, wm_base.Y) end
+                end
+                Library.ConfigFlags["menu_watermark_y"] = function(v)
+                        if type(v) == "number" then wm_load(wm_base.X, v) end
+                end
                 holder.Active = true
+                holder.ZIndex = 1 -- below the notification holder (ZIndex 5)
                 do
+                        -- v23.42: drag with the mouse (hold left click on the watermark and
+                        -- move). positions are read from GetMouseLocation (screen space, the
+                        -- same space as holder.AbsolutePosition because this gui ignores the
+                        -- gui inset), and an unsunk-click fallback hit-test covers the case
+                        -- where the frame's own InputBegan never fires.
+                        local GuiService = game:GetService("GuiService")
                         local wm_dragging = false
                         local wm_drag_origin, wm_holder_origin
+                        local function wm_is_press(input)
+                                return input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch
+                        end
+                        local function wm_cursor(input)
+                                if input and input.UserInputType == Enum.UserInputType.Touch then
+                                        local inset = GuiService:GetGuiInset()
+                                        return Vector2.new(input.Position.X + inset.X, input.Position.Y + inset.Y)
+                                end
+                                return UserInputService:GetMouseLocation()
+                        end
+                        local function wm_begin(input)
+                                if not holder.Visible then return end
+                                wm_dragging = true
+                                wm_drag_origin = wm_cursor(input)
+                                wm_holder_origin = Vector2.new(holder.AbsolutePosition.X, holder.AbsolutePosition.Y)
+                        end
                         Utility.Signal(holder.InputBegan:Connect(function(input)
-                                if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-                                        wm_dragging = true
-                                        wm_drag_origin = Vector2.new(input.Position.X, input.Position.Y)
-                                        wm_holder_origin = Vector2.new(holder.AbsolutePosition.X, holder.AbsolutePosition.Y)
+                                if wm_is_press(input) then
+                                        wm_begin(input)
+                                end
+                        end))
+                        Utility.Signal(UserInputService.InputBegan:Connect(function(input, processed)
+                                if processed or wm_dragging or not holder.Visible or not wm_is_press(input) then return end
+                                local pos = wm_cursor(input)
+                                local ap, as = holder.AbsolutePosition, holder.AbsoluteSize
+                                if pos.X >= ap.X and pos.X <= ap.X + as.X and pos.Y >= ap.Y and pos.Y <= ap.Y + as.Y then
+                                        wm_begin(input)
                                 end
                         end))
                         Utility.Signal(UserInputService.InputChanged:Connect(function(input)
                                 if not wm_dragging then return end
                                 if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
                                         local viewport = ScreenGuiPopups.AbsoluteSize
-                                        local next_x = wm_holder_origin.X + (input.Position.X - wm_drag_origin.X)
-                                        local next_y = wm_holder_origin.Y + (input.Position.Y - wm_drag_origin.Y)
+                                        local cur = wm_cursor(input)
+                                        local next_x = wm_holder_origin.X + (cur.X - wm_drag_origin.X)
+                                        local next_y = wm_holder_origin.Y + (cur.Y - wm_drag_origin.Y)
                                         next_x = math.clamp(next_x, 0, math.max(0, viewport.X - holder.AbsoluteSize.X))
                                         next_y = math.clamp(next_y, 0, math.max(0, viewport.Y - holder.AbsoluteSize.Y))
-                                        holder.Position = UDim2.new(0, math.floor(next_x), 0, math.floor(next_y))
+                                        wm_base = Vector2.new(math.floor(next_x), math.floor(next_y))
+                                        wm_store()
+                                        holder.Position = UDim2.new(0, wm_base.X, 0, wm_base.Y)
                                 end
                         end))
                         Utility.Signal(UserInputService.InputEnded:Connect(function(input)
-                                if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                                if wm_is_press(input) then
                                         wm_dragging = false
                                 end
                         end))
@@ -2556,6 +2623,26 @@ local Library, Utility = LPH_JIT(function()
                                 end
                         end
                 end))
+                -- while a notification is on screen (Show current Reports ...), the
+                -- watermark moves DOWN to sit under the notification stack and goes
+                -- back to its own spot when the notifications are gone
+                Utility.Signal(RunService.RenderStepped:Connect(function()
+                        if not holder.Visible then return end
+                        local notif_height = 0
+                        for _, child in NotificationHolder:GetChildren() do
+                                if child:IsA("Frame") then
+                                        notif_height = notif_height + child.AbsoluteSize.Y
+                                end
+                        end
+                        local target_y = wm_base.Y
+                        if notif_height > 0 then
+                                target_y = math.max(wm_base.Y, math.floor(NotificationHolder.AbsolutePosition.Y + notif_height + 4))
+                        end
+                        local cur = holder.Position
+                        if cur.X.Offset ~= wm_base.X or cur.Y.Offset ~= target_y then
+                                holder.Position = UDim2.new(0, wm_base.X, 0, target_y)
+                        end
+                end))
                 return Watermark
         end
 
@@ -2631,6 +2718,48 @@ local Library, Utility = LPH_JIT(function()
                         apply_keybind_list_filter()
                 end,
         }
+
+        -- keybind list position is saved in the config (flags menu_keybinds_x / _y):
+        -- the flags follow the frame wherever it is dragged, and loading a config
+        -- puts the frame back there
+        do
+                local kf = Linoria.KeybindFrame
+                if kf then
+                        local function kb_read()
+                                local parent = kf.Parent
+                                local base = (parent and parent:IsA("GuiBase2d")) and parent.AbsolutePosition or Vector2.new(0, 0)
+                                return kf.AbsolutePosition - base
+                        end
+                        local function kb_apply(x, y)
+                                kf.AnchorPoint = Vector2.new(0, 0)
+                                kf.Position = UDim2.new(0, x, 0, y)
+                        end
+                        local kb_loaded = false
+                        local function kb_store()
+                                local p = kb_read()
+                                Library.Flags["menu_keybinds_x"] = math.floor(p.X + 0.5)
+                                Library.Flags["menu_keybinds_y"] = math.floor(p.Y + 0.5)
+                        end
+                        kb_store()
+                        Library.ConfigFlags["menu_keybinds_x"] = function(v)
+                                if type(v) == "number" then
+                                        Library.Flags["menu_keybinds_x"] = v
+                                        kb_loaded = true
+                                        kb_apply(v, Library.Flags["menu_keybinds_y"] or 0)
+                                end
+                        end
+                        Library.ConfigFlags["menu_keybinds_y"] = function(v)
+                                if type(v) == "number" then
+                                        Library.Flags["menu_keybinds_y"] = v
+                                        kb_loaded = true
+                                        kb_apply(Library.Flags["menu_keybinds_x"] or 0, v)
+                                end
+                        end
+                        Utility.Signal(RunService.RenderStepped:Connect(function()
+                                if kf.Parent then kb_store() end
+                        end))
+                end
+        end
 
         -- ==================================================================
         -- helpers
@@ -3607,7 +3736,7 @@ local Library, Utility = LPH_JIT(function()
                         end
                 end
                 Library.LastSaveSkipped = skipped
-                Config["_build"] = "moneyblox v23.41"
+                Config["_build"] = "moneyblox v23.42"
                 return HttpService:JSONEncode(Config)
         end
 
@@ -6476,6 +6605,7 @@ ui.tabs = {
         combat = ui.window:Tab({name = "Combat", image = Images.Get("combat")}),
         visuals = ui.window:Tab({name = "Visuals", image = Images.Get("visuals")}),
         misc = ui.window:Tab({name = "Misc", image = Images.Get("misc")}),
+        inventory = ui.window:Tab({name = "INVENTORY", image = Images.Get("combat")}),
         settings = ui.window:Tab({name = "Settings", image = Images.Get("config")})
 }
 ui.subtabs = {
@@ -6488,6 +6618,7 @@ ui.subtabs = {
         misc_antiaim = ui.tabs.misc:SubTab({Name = "Anti-aim"}),
         visuals_misc = ui.tabs.misc:SubTab({Name = "Misc"}), -- the Visuals "Misc" subtab (View / Local) moved here in place of the old Exploits subtab (per request)
         misc_quest = ui.tabs.misc:SubTab({Name = "Quest"}),
+        inventory = ui.tabs.inventory:SubTab({Name = "INVENTORY"}), -- the INVENTORY subtab now lives in its own big INVENTORY tab (per request)
         settings_main = ui.tabs.settings:SubTab({Name = "Main"}),
         settings_theme = ui.tabs.settings:SubTab({Name = "Themeing"})
 }
@@ -6523,6 +6654,7 @@ do
         ui.subtabs.visuals_esp.Set(true)
         ui.subtabs.misc_main.Set(true)
         ui.subtabs.settings_main.Set(true)
+        ui.subtabs.inventory.Set(true)
 
         -- ... then select combat LAST so the ui opens on the combat tab
         ui.tabs.combat.Set(true)
@@ -6882,9 +7014,6 @@ do
                 end})
                 -- v23.23: TARGET HELI (the pin.reta "target heli" toggle) - lets
                 -- the aimbot / silent aim target the MI24V / BTR80 vehicles
-                mscsec:Toggle({Name = "Target heli", Value = false, Flag = "aimbot_target_heli", Callback = function(bool)
-                        aimbot_target_heli = bool
-                end})
                 mscsec:Slider({Name = "Max distance", Min = 0, Max = 2000, Float = 10, Value = 200, Flag = "aimbot_max_distance", Callback = function(int)
                         aimbot_max_distance = int * 3
                 end})
@@ -10624,171 +10753,6 @@ do
 
 
                 cheat.raid_info = false
-                mscsec:Toggle({Name = "Raid info", Value = false, Flag = "raid_info", Callback = function(bool)
-                        cheat.raid_info = bool
-                end})
-                do
-                        local raid_tick = 0
-                        local price_cache = {}
-                        local raid_gui = Instance.new("ScreenGui")
-                        raid_gui.Name = "SwimRaidInfo"
-                        raid_gui.ResetOnSpawn = false
-                        raid_gui.IgnoreGuiInset = true
-                        raid_gui.DisplayOrder = -1
-                        raid_gui.Enabled = false
-                        raid_gui.Parent = game:GetService("CoreGui")
-                        local raid_outer = Instance.new("Frame")
-                        raid_outer.Name = "Panel"
-                        raid_outer.Size = UDim2.fromOffset(220, 132)
-                        raid_outer.Position = UDim2.new(0, 40, 0, 120)
-                        raid_outer.BackgroundColor3 = Color3.fromRGB(19, 19, 19)
-                        raid_outer.BorderSizePixel = 0
-                        raid_outer.AnchorPoint = Vector2.new(0, 0)
-                        raid_outer.Active = true
-                        raid_outer.Parent = raid_gui
-                        do
-                                local drag, ox, oy, mx, my = false, 0, 0, 0, 0
-                                raid_outer.InputBegan:Connect(function(input)
-                                        if input.UserInputType == Enum.UserInputType.MouseButton1 then
-                                                drag = true
-                                                ox, oy = raid_outer.Position.X.Offset, raid_outer.Position.Y.Offset
-                                                mx, my = input.Position.X, input.Position.Y
-                                        end
-                                end)
-                                UserInputService.InputChanged:Connect(function(input)
-                                        if drag and input.UserInputType == Enum.UserInputType.MouseMovement then
-                                                local vs = Camera.ViewportSize
-                                                raid_outer.Position = UDim2.new(0, math.clamp(ox + input.Position.X - mx, 0, math.max(vs.X - raid_outer.AbsoluteSize.X, 0)), 0, math.clamp(oy + input.Position.Y - my, 0, math.max(vs.Y - raid_outer.AbsoluteSize.Y, 0)))
-                                        end
-                                end)
-                                UserInputService.InputEnded:Connect(function(input)
-                                        if input.UserInputType == Enum.UserInputType.MouseButton1 then drag = false end
-                                end)
-                        end
-                        local raid_stroke = Instance.new("UIStroke")
-                        raid_stroke.Thickness = 1
-                        raid_stroke.Color = Library.Theme.accent
-                        raid_stroke.Parent = raid_outer
-                        local raid_title = Instance.new("TextLabel")
-                        raid_title.BackgroundTransparency = 1
-                        raid_title.BorderSizePixel = 0
-                        raid_title.Position = UDim2.new(0, 8, 0, 4)
-                        raid_title.Size = UDim2.new(1, -16, 0, 16)
-                        raid_title.FontFace = Fonts.Get("TahomaXP")
-                        raid_title.TextSize = 12
-                        raid_title.TextXAlignment = Enum.TextXAlignment.Left
-                        raid_title.TextColor3 = Library.Theme.accent
-                        raid_title.Text = "Raid info"
-                        raid_title.Parent = raid_outer
-                        local raid_rows = {}
-                        local raid_defs = {"Players", "Loot", "Top item", "K/D", "Reports", "HSR"}
-                        for i, name in raid_defs do
-                                local l = Instance.new("TextLabel")
-                                l.BackgroundTransparency = 1
-                                l.BorderSizePixel = 0
-                                l.Position = UDim2.new(0, 8, 0, 22 + (i - 1) * 16)
-                                l.Size = UDim2.new(0.5, -8, 0, 16)
-                                l.FontFace = Fonts.Get("TahomaXP")
-                                l.TextSize = 12
-                                l.TextXAlignment = Enum.TextXAlignment.Left
-                                l.TextColor3 = Color3.fromRGB(230, 230, 230)
-                                l.Text = name
-                                l.Parent = raid_outer
-                                local v = Instance.new("TextLabel")
-                                v.BackgroundTransparency = 1
-                                v.BorderSizePixel = 0
-                                v.Position = UDim2.new(0.5, 0, 0, 22 + (i - 1) * 16)
-                                v.Size = UDim2.new(0.5, -8, 0, 16)
-                                v.FontFace = Fonts.Get("TahomaXP")
-                                v.TextSize = 12
-                                v.TextXAlignment = Enum.TextXAlignment.Right
-                                v.TextColor3 = Color3.fromRGB(230, 230, 230)
-                                v.TextTruncate = Enum.TextTruncate.AtEnd
-                                v.Text = "-"
-                                v.Parent = raid_outer
-                                raid_rows[name] = v
-                        end
-                        local function item_base(name)
-                                return tostring(name):gsub("_unlocked$", ""):gsub("_T%d+$", "")
-                        end
-                        local function item_price(name)
-                                if price_cache[name] ~= nil then return price_cache[name] end
-                                local list = game:GetService("ReplicatedStorage"):FindFirstChild("ItemsList")
-                                local item = list and (list:FindFirstChild(name) or list:FindFirstChild(item_base(name)))
-                                local props = item and item:FindFirstChild("ItemProperties")
-                                local price = props and tonumber(props:GetAttribute("Price")) or 0
-                                if #price_cache < 2000 then price_cache[name] = price end
-                                return price
-                        end
-                        local function inventory_value(folder, depth)
-                                if not folder or depth > 6 then return 0, nil, 0 end
-                                local total, best_name, best_value = 0, nil, 0
-                                for _, obj in folder:GetChildren() do
-                                        local amount = tonumber(obj:GetAttribute("Amount")) or 1
-                                        local value = item_price(obj.Name) * math.max(1, math.floor(amount))
-                                        total = total + (value)
-                                        if value > best_value then
-                                                best_value, best_name = value, obj.Name
-                                        end
-                                        local nested = obj:FindFirstChild("Inventory")
-                                        local child_value, child_name, child_best = inventory_value(nested, depth + 1)
-                                        total = total + (child_value)
-                                        if child_best > best_value then
-                                                best_value, best_name = child_best, child_name
-                                        end
-                                end
-                                return total, best_name, best_value
-                        end
-                        cheat.utility.new_renderstepped(function()
-                                if not cheat.raid_info then
-                                        if raid_gui.Enabled then raid_gui.Enabled = false end
-                                        return
-                                end
-                                if not raid_gui.Enabled then raid_gui.Enabled = true end
-                                local now = os.clock()
-                                if now - raid_tick < 1.5 then return end
-                                raid_tick = now
-                                local folder = game:GetService("ReplicatedStorage"):FindFirstChild("Players")
-                                local data = folder and folder:FindFirstChild(LocalPlayer.Name)
-                                local status = data and data:FindFirstChild("Status")
-                                local journey = status and status:FindFirstChild("Journey")
-                                local stats = journey and journey:FindFirstChild("Statistics")
-                                local gameplay = status and status:FindFirstChild("GameplayVariables")
-                                local kills = stats and (stats:GetAttribute("K_PVP") or stats:GetAttribute("Kills")) or 0
-                                local deaths = stats and (stats:GetAttribute("D_PVP") or stats:GetAttribute("Deaths")) or 0
-                                local kd = kills / math.max(1, deaths or 0)
-                                local reps = 0
-                                local uac = status and status:FindFirstChild("UAC")
-                                local repf = uac and uac:FindFirstChild("Reports")
-                                if repf then
-                                        local amount = repf:GetAttribute("Amount")
-                                        if typeof(amount) == "number" then
-                                                reps = math.max(0, math.floor(amount))
-                                        else
-                                                for i = 0, 10 do
-                                                        local value = repf:GetAttribute(tostring(i))
-                                                        if typeof(value) == "number" then reps = reps + (value)end
-                                                end
-                                        end
-                                end
-                                local hs, bs = 0, 0
-                                local combat = gameplay and gameplay:FindFirstChild("Combat")
-                                if combat then
-                                        hs = combat:GetAttribute("Headshots") or 0
-                                        bs = combat:GetAttribute("Bodyshots") or 0
-                                end
-                                local hsr = (hs + bs) > 0 and math.ceil(hs / (hs + bs) * 100) or 0
-                                local total_value, best_name, best_value = inventory_value(data and data:FindFirstChild("Inventory"), 0)
-                                local hotbar_value = inventory_value(data and data:FindFirstChild("Hotbar"), 0)
-                                total_value = total_value + (hotbar_value)
-                                raid_rows["Players"].Text = tostring(#Players:GetPlayers())
-                                raid_rows["Loot"].Text = tostring(total_value)
-                                raid_rows["Top item"].Text = (best_name or "-") .. " (" .. best_value .. ")"
-                                raid_rows["K/D"].Text = kills .. "/" .. deaths .. " (" .. ("%.1f"):format(kd) .. ")"
-                                raid_rows["Reports"].Text = tostring(reps)
-                                raid_rows["HSR"].Text = hsr .. "%"
-                        end)
-                end
                 local boss_toggle = mscsec:Toggle({Name = "Boss tracker", Value = false, Flag = "boss_tracker", Callback = function(bool)
                         cheat.boss_tracker = bool
                 end})
@@ -11378,21 +11342,6 @@ do
                         wanted_plr_model:Destroy()
                 end
 
-                local avatar_userid_textbox = nil
-                local avatar_toggle = mscsec:Toggle({Name = "Avatar changer", Value = false, Flag = "view_avatar_changer", Callback = function(bool)
-                        avatar_changer = bool
-                        if avatar_userid_textbox then avatar_userid_textbox.State(bool) end
-                        task.spawn(change_avatar)
-                end})
-                avatar_userid_textbox = mscsec:Textbox({
-                        Name = "Avatar UserId",
-                        Value = "80254",
-                        Flag = "view_avatar_userid",
-                        Callback = function()
-                                task.spawn(change_avatar)
-                        end
-                })
-                avatar_userid_textbox.State(false)
 
                 local character_childadded
                 if LocalPlayer.Character then
@@ -11743,21 +11692,8 @@ do
                 local speed_toggle = movebox:Toggle({Name = "Speedhack", Value = false, Flag = "speedhack", Callback = function(bool)
                         speedhack = bool
                 end})
-                movebox:Toggle({Name = "Speedhack auto speed", Value = false, Flag = "speedhack_autospeed", Callback = function(bool)
-                        speedhack_autospeed = bool
-                end})
-                movebox:Slider({Name = "Speedhack speed", Min = 1, Max = 24, Float = 0.1, Value = 18.2, Flag = "speedhack_speed", Callback = function(int)
+                movebox:Slider({Name = "Speedhack speed", Min = 1, Max = 21.2, Float = 0.1, Value = 18.2, Flag = "speedhack_speed", Callback = function(int)
                         speedhack_speed = int
-                end})
-                movebox:Slider({Name = "Auto speed offset", Min = -5, Max = 5, Float = 0.1, Value = 3.5, Flag = "speedhack_autospeed_offset", Callback = function(int)
-                        speedhack_autospeed_offset = int
-                end})
-
-                local jump_toggle = movebox:Toggle({Name = "Jumphack", Value = false, Flag = "jumphack", Callback = function(bool)
-                        jumphack = bool
-                end})
-                movebox:Slider({Name = "Jumphack height", Min = 1, Max = 10, Float = 0.1, Value = 5, Flag = "jumphack_height", Callback = function(int)
-                        jumphack_height = int
                 end})
 
                 local fh_keybind; fh_keybind = movebox:Toggle({Name = "Flyhack", Value = false, Flag = "flyhack", Callback = function(bool)
@@ -11811,10 +11747,6 @@ do
                 end})
                 local ignore_water = false
                 cheat.ignore_water = false
-                movebox:Toggle({Name = "Ignore water", Value = false, Flag = "ignore_water", Callback = function(bool)
-                        ignore_water = bool
-                        cheat.ignore_water = bool
-                end})
 
         cheat.utility.new_renderstepped(LPH_NO_VIRTUALIZE(function(delta)
                 if not (speedhack or jumphack or (flyhack and flyhack_key) or (spiderman and spiderman_key)) then
@@ -13739,20 +13671,6 @@ do
                         end
                 end
         end
-        local mod_volume_slider = nil
-        local mod_toggle = miscsec:Toggle({Name = "Moderator detector", Value = false, Flag = "misc_moderator_detector", Callback = function(bool)
-                mod_enabled = bool
-                if mod_volume_slider then mod_volume_slider.State(bool) end
-                if bool then
-                        mod_scan()
-                else
-                        table.clear(mod_tracked)
-                end
-        end})
-        mod_volume_slider = miscsec:Slider({Name = "Moderator volume", Min = 0.1, Max = 10, Float = 0.1, Value = 3, Flag = "misc_moderator_volume", Suffix = "", Callback = function(int)
-                mod_volume = int
-        end})
-        mod_volume_slider.State(false)
         local cheater_detector = false
         miscsec:Toggle({Name = "Cheater detector", Value = false, Flag = "cheatwatch_enabled", Callback = function(bool)
                 cheater_detector = bool
@@ -16487,6 +16405,12 @@ do
                         pcall(restore_mines)
                         
                 end
+        end})
+
+        -- Auto refill mag (moved here, directly under AntiMine, per request):
+        -- flips the existing background refill loop (cheat.auto_refill_mag)
+        monsec:Toggle({Name = "Auto refill mag", Value = false, Flag = "lcl_auto_refill_mag", Callback = function(bool)
+                cheat.auto_refill_mag = bool
         end})
 
         -- the heartbeat does two cheap things:
@@ -19257,15 +19181,6 @@ do
                         pcall(run_skin_pass)
                 end
         end})
-        lclsec:Slider({Name = "Knife scale", Min = 5, Max = 30, Float = 0.1, Value = 10, Flag = "knife_scale", Callback = function(num)
-                knife_scale = num / 10
-        end})
-        -- v23.24: prints one console line per viewmodel item (structure, gate
-        -- result, template found) and one per apply. off by default, zero cost
-        -- when off - turn on only when reporting a knife bug (F9 console).
-        lclsec:Toggle({Name = "Knife skin debug", Value = false, Flag = "knife_debug", Callback = function(bool)
-                knife_debug = bool
-        end})
 
 
 end
@@ -19950,118 +19865,6 @@ do
 end
 
 -- ======================================================================
--- v23.29 late block: three gun functions ported from pin.reta V2 into
--- Visuals > Misc > "Local" (per request): Auto refill mag, No melee
--- cooldown, Melee reach (+ extra studs slider).
--- ======================================================================
-do
-        local lclsec = ui.sections.visuals_local
-
-        -- Auto refill mag: flips the EXISTING background refill loop's state
-        -- (cheat.auto_refill_mag - the 0.5s inventory scan + InventoryMove
-        -- move that was already in the build, previously headless)
-        lclsec:Toggle({Name = "Auto refill mag", Value = false, Flag = "lcl_auto_refill_mag", Callback = function(bool)
-                cheat.auto_refill_mag = bool
-        end})
-
-        local no_melee_cooldown = false
-        local melee_reach = false
-        local melee_reach_dist = 5
-
-        lclsec:Toggle({Name = "No melee cooldown", Value = false, Flag = "lcl_no_melee_cooldown", Callback = function(bool)
-                no_melee_cooldown = bool
-        end})
-
-        local reach_slider = nil
-        lclsec:Toggle({Name = "Melee reach", Value = false, Flag = "lcl_melee_reach", Callback = function(bool)
-                melee_reach = bool
-                if reach_slider then reach_slider.State(bool) end
-        end})
-        reach_slider = lclsec:Slider({Name = "Melee reach extra studs", Min = 1, Max = 15, Float = 1, Value = 5, Flag = "lcl_melee_reach_dist", Callback = function(num)
-                melee_reach_dist = num
-        end})
-        reach_slider.State(false)
-
-        -- pin.reta V2 melee hooks, verbatim logic: MeleeWeaponDefault clears
-        -- useDebounce and re-triggers StartSwing (no cooldown), updateClient
-        -- keeps the debounce cleared while the weapon controller refreshes,
-        -- and Melee.StartSwing raises RangeNormal / RangePower for reach.
-        -- the gc scan retries like pin.reta's (the usetypes table can appear
-        -- late / after respawn).
-        task.spawn(function()
-                local melee_module = nil
-                pcall(function()
-                        melee_module = require(game:GetService("ReplicatedStorage"):WaitForChild("Modules"):WaitForChild("FPS"):WaitForChild("Melee"))
-                end)
-
-                for _ = 1, 15 do
-                        local hooked = false
-                        pcall(LPH_NO_VIRTUALIZE(function()
-                                for _, gc in getgc(true) do
-                                        if type(gc) == "table" and rawget(gc, "MeleeWeaponDefault") and not gc._moneyblox_melee_hooked then
-                                                gc._moneyblox_melee_hooked = true
-                                                local old_melee_def = gc.MeleeWeaponDefault
-
-                                                cheat.utility.new_hook(old_melee_def, LPH_JIT_MAX(function(old, self, ...)
-                                                        if no_melee_cooldown and self then
-                                                                self.useDebounce = false
-                                                                local attack_type = "NormalAttack"
-                                                                local tracks = rawget(self, "clientAnimationTracks")
-                                                                if self.altUseCounter == 1 and tracks and tracks.UseAlt then
-                                                                        attack_type = "NormalAttack"
-                                                                end
-                                                                if melee_module and melee_module.StartSwing then
-                                                                        pcall(function()
-                                                                                melee_module:StartSwing(self.weapon, self.worldModel, self.viewModel, attack_type, self.SprintStrafe)
-                                                                        end)
-                                                                end
-                                                        end
-                                                        return old(self, ...)
-                                                end), true)
-
-                                                if rawget(gc, "updateClient") and not gc._moneyblox_uc_hooked then
-                                                        gc._moneyblox_uc_hooked = true
-                                                        local old_update_client = gc.updateClient
-                                                        cheat.utility.new_hook(old_update_client, LPH_JIT_MAX(function(old, self, ...)
-                                                                if self and no_melee_cooldown and rawget(self, "MeleeWeaponDefault") then
-                                                                        self.useDebounce = false
-                                                                end
-                                                                if old then
-                                                                        return old(self, ...)
-                                                                end
-                                                        end), true)
-                                                end
-
-                                                hooked = true
-                                        end
-                                end
-
-                                -- StartSwing reach hook (independent of the gc scan hit)
-                                if melee_module and melee_module.StartSwing and not melee_module._moneyblox_reach_hooked then
-                                        melee_module._moneyblox_reach_hooked = true
-                                        local old_start_swing = melee_module.StartSwing
-                                        cheat.utility.new_hook(old_start_swing, LPH_JIT_MAX(function(old, self, p1, p2, p3, p4, p5, p6)
-                                                if melee_reach then
-                                                        local obj = (typeof(p2) == "Instance" and p2:IsA("ObjectValue") and p2.Value) or (typeof(p1) == "Instance" and p1:IsA("ObjectValue") and p1.Value) or (typeof(p2) == "Instance" and p2) or (typeof(p1) == "Instance" and p1)
-                                                        if obj and obj:FindFirstChild("ItemProperties") and obj.ItemProperties:FindFirstChild("Tool") then
-                                                                local tool = obj.ItemProperties.Tool
-                                                                tool:SetAttribute("RangeNormal", 3 + melee_reach_dist)
-                                                                tool:SetAttribute("RangePower", 3 + melee_reach_dist)
-                                                        end
-                                                end
-                                                return old(self, p1, p2, p3, p4, p5, p6)
-                                        end), true)
-                                end
-                        end))
-                        if hooked then break end
-                        task.wait(1)
-                end
-        end)
-end
-
-
-
--- ======================================================================
 -- v23.29 round 2 late block (per request): the pin.reta V2 "INVENTORY"
 -- tab becomes its own subtab under Visuals, the moneyblox "Inventory
 -- viewer" (target inventory text + the ATTACHMENT icon grid) comes back
@@ -20087,7 +19890,7 @@ do
         ------------------------------------------------------------------
         local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
-        ui.subtabs.inventory = ui.tabs.visuals:SubTab({Name = "INVENTORY"})
+        -- the INVENTORY subtab is created in the big INVENTORY tab (see ui.subtabs above)
         local invmain = ui.subtabs.inventory:Section({Name = "INVENTORY", Side = "Left"})
 
         local inv_sets = {
@@ -20098,7 +19901,7 @@ do
                 drag = true,
                 x = 1576,
                 y = 0,
-                scale = 1,
+                scale = 0.65, -- Icon scale: fixed at 0.65, no ui element (background only)
                 spacing = 1,
                 delay = 0.1,
                 custom = false,
@@ -20139,9 +19942,6 @@ do
         invmain:Toggle({Name = "Inventory Check Corpse", Value = false, Flag = "inventoryviewer_corpse", Callback = function(bool)
                 inv_sets.corpse = bool
         end})
-        invmain:Toggle({Name = "Enable Dragging", Value = true, Flag = "inventoryviewer_drag", Callback = function(bool)
-                inv_sets.drag = bool
-        end})
         -- round 6 -> round 7: the checker's own FOV-style circle. the
         -- drawing is a fixed circle at the MIDDLE of the screen - it never
         -- follows the mouse (the aimbot "Aimbot fov" circle keeps its own
@@ -20179,27 +19979,9 @@ do
                 inv_sets.y = math.floor(num)
         end})
         inv_y_slider.State(false)
-        invmain:Slider({Name = "Icon Scale", Min = 0.5, Max = 2, Float = 0.01, Value = 1, Flag = "inventoryviewer_scale", Suffix = "", Callback = function(num)
-                inv_sets.scale = num
-        end})
         invmain:Label({Text = "Appearance"})
         invmain:Toggle({Name = "Custom Colors", Value = false, Flag = "inv_custom_colors", Callback = function(bool)
                 inv_sets.custom = bool
-        end})
-        invmain:Colorpicker({Name = "Background", Value = Color3.fromRGB(15, 15, 15), Usealpha = false, Flag = "inv_bg_color", Callback = function(color)
-                inv_colors.bg = color.c
-        end})
-        invmain:Colorpicker({Name = "Border", Value = Color3.fromRGB(45, 45, 45), Usealpha = false, Flag = "inv_border_color", Callback = function(color)
-                inv_colors.border = color.c
-        end})
-        invmain:Colorpicker({Name = "Accent", Value = Color3.fromRGB(120, 110, 180), Usealpha = false, Flag = "inv_accent_color", Callback = function(color)
-                inv_colors.accent = color.c
-        end})
-        invmain:Colorpicker({Name = "Glow", Value = Color3.fromRGB(120, 110, 180), Usealpha = false, Flag = "inv_glow_color", Callback = function(color)
-                inv_colors.glow = color.c
-        end})
-        invmain:Slider({Name = "Glow Intensity", Min = 0, Max = 10, Float = 0.1, Value = 1, Flag = "inv_glow_intensity", Suffix = "", Callback = function(num)
-                -- ui parity with the original tab (unused there too)
         end})
 
         ------------------------------------------------------------------
@@ -20430,7 +20212,13 @@ do
                                                         if lbl then lbl.TextColor3 = inv_text end
                                                 end
 
-                                                card.LayoutOrder = itemCount
+                                                -- guns always show on top: ranged weapons take the low
+                                                -- LayoutOrder band, everything else keeps its old order below
+                                                local gun_props = item_ref.ItemProperties
+                                                local gun_itype = string.lower(tostring(gun_props:GetAttribute("ItemType") or ""))
+                                                local gun_slot = string.lower(tostring(gun_props:GetAttribute("Slot") or "")) .. " " .. string.lower(tostring(item_folder:GetAttribute("Slot") or ""))
+                                                local is_gun = gun_itype:find("ranged") or gun_itype:find("gun") or gun_itype:find("firearm") or gun_itype:find("weapon") or gun_slot:find("primary") or gun_slot:find("secondary")
+                                                card.LayoutOrder = (is_gun and 0 or 10000) + itemCount
                                                 card.Visible = true
                                                 card:FindFirstChildOfClass("ImageLabel").Image = item_ref.ItemProperties.ItemIcon.Image
 
@@ -21216,6 +21004,8 @@ do
                         inv_finder_panel.pos = _Vector2new(clamped_x, clamped_y)
                         finder_x = clamped_x
                         finder_y = clamped_y
+                        Library.Flags["inv_finder_x"] = math.floor(clamped_x + 0.5)
+                        Library.Flags["inv_finder_y"] = math.floor(clamped_y + 0.5)
                 end
 
                 local p = inv_finder_panel.pos
@@ -21237,6 +21027,9 @@ do
                                 p = inv_finder_panel.pos
                                 finder_x = math.floor(p.X + 0.5)
                                 finder_y = math.floor(p.Y + 0.5)
+                                -- saved with the config: the flags follow the dragged position
+                                Library.Flags["inv_finder_x"] = finder_x
+                                Library.Flags["inv_finder_y"] = finder_y
                         end
                 else
                         inv_finder_panel.dragging = false
@@ -21392,7 +21185,7 @@ do
         -- saved slider value still loads.
         ------------------------------------------------------------------
         local force_render_enabled = false
-        local force_render_dist = 12000
+        local force_render_dist = 3000
         -- [v23.37] "clean off": RequestStreamAroundAsync has no inverse - once a
         -- region is streamed in it stays until the engine streams it out under
         -- memory pressure, so after switching the toggle off, far characters
@@ -21563,7 +21356,7 @@ do
                         fr_restore_unhide_all()
                 end
         end}):Keybind({Name = "Force render", Mode = "Toggle", Modes = {"Toggle"}, Value = false, Flag = "force_render_keybind", Flip = "force_render"})
-        espforcesec:Slider({Name = "Force render distance", Min = 1, Max = 12000, Float = 1, Value = 12000, Suffix = " studs", Flag = "force_render_dist", Callback = function(num)
+        espforcesec:Slider({Name = "Force render distance", Min = 1, Max = 3000, Float = 1, Value = 3000, Suffix = " studs", Flag = "force_render_dist", Callback = function(num)
                 force_render_dist = num
                 if force_render_enabled then
                         cheat.force_render_range = num

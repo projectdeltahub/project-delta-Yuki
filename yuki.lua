@@ -1,3 +1,6 @@
+-- v24.6 (per request): "Quest check" prints nothing to the F9 console any more.
+-- v24.6 (per request): saving a config now also saves WHERE the Keybind list and the ITEM FINDER panel are;
+--   loading it puts them back at the same spot (autoload too). Keybind list is draggable.
 -- v24.5 (per request): new top-level INVENTORY tab holds the whole INVENTORY subtab (moved out of Visuals).
 -- v24.5 (per request): removed Yuki, Jumphack (+height), Speedhack auto speed (+offset), Ignore water, Moderator detector (+volume);
 --   Anti-aim "Enabled" (underground) renamed "Underground"; checker toasts (Moderator checker / 0-0 stat) enlarged;
@@ -2702,7 +2705,82 @@ local Library, Utility = LPH_JIT(function()
         -- ==================================================================
         -- config / theme serialization (same format as the old ui)
         -- ==================================================================
+        -- v24.6 (per request): positions of the draggable "Keybind list" and the
+        -- "ITEM FINDER" panel are now part of the config - wherever they were
+        -- dragged when the config is saved is where they come back on load.
+        -- hooks sync the live position into Library.Flags right before a save.
+        Library.PositionSyncHooks = Library.PositionSyncHooks or {}
+
+        do
+                local UserInputService_kb = game:GetService("UserInputService")
+                local function kb_frame()
+                        return Linoria and Linoria.KeybindFrame
+                end
+                local function kb_read()
+                        local f = kb_frame()
+                        if not f then return nil end
+                        local pos = f.Position
+                        return { sx = pos.X.Scale, ox = pos.X.Offset, sy = pos.Y.Scale, oy = pos.Y.Offset }
+                end
+                Library.PositionSyncHooks[#Library.PositionSyncHooks + 1] = function()
+                        local cur = kb_read()
+                        if cur then
+                                Library.Flags["menu_keybind_pos"] = cur
+                        end
+                end
+                Library.ConfigFlags["menu_keybind_pos"] = function(v)
+                        local f = kb_frame()
+                        if not f or type(v) ~= "table" then return end
+                        local sx, ox = tonumber(v.sx), tonumber(v.ox)
+                        local sy, oy = tonumber(v.sy), tonumber(v.oy)
+                        if not (sx and ox and sy and oy) then return end
+                        -- keep it on screen if the saved screen was bigger
+                        local cam = workspace.CurrentCamera
+                        if cam then
+                                local vp = cam.ViewportSize
+                                local px = math.clamp(sx * vp.X + ox, 0, math.max(0, vp.X - 40))
+                                local py = math.clamp(sy * vp.Y + oy, 0, math.max(0, vp.Y - 20))
+                                ox = px - sx * vp.X
+                                oy = py - sy * vp.Y
+                        end
+                        f.Position = UDim2.new(sx, ox, sy, oy)
+                        Library.Flags["menu_keybind_pos"] = { sx = sx, ox = ox, sy = sy, oy = oy }
+                end
+                Library.Flags["menu_keybind_pos"] = kb_read()
+
+                -- make sure the keybind list can be dragged (same start+delta math as
+                -- LinoriaLib's own dragger, so both agree if upstream already drags it)
+                local kf = kb_frame()
+                if kf then
+                        pcall(function()
+                                kf.Active = true
+                                local dragging, drag_start, start_pos = false, nil, nil
+                                kf.InputBegan:Connect(function(input)
+                                        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                                                dragging = true
+                                                drag_start = input.Position
+                                                start_pos = kf.Position
+                                        end
+                                end)
+                                UserInputService_kb.InputChanged:Connect(function(input)
+                                        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+                                                local d = input.Position - drag_start
+                                                kf.Position = UDim2.new(start_pos.X.Scale, start_pos.X.Offset + d.X, start_pos.Y.Scale, start_pos.Y.Offset + d.Y)
+                                        end
+                                end)
+                                UserInputService_kb.InputEnded:Connect(function(input)
+                                        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                                                dragging = false
+                                        end
+                                end)
+                        end)
+                end
+        end
+
         function Library.GetConfig()
+                for _, hook in ipairs(Library.PositionSyncHooks) do
+                        pcall(hook)
+                end
                 local Config = {}
                 for _, v in Library.ConfigFlags do
                         local Value = Library.Flags[_]
@@ -12689,10 +12767,9 @@ do
                 -- stays fully silent (the v14 no-noise rule is intact).
                 local quest_debug = false
                 local function qdebug(msg)
-                        if not quest_debug then
-                                return
-                        end
-                        pcall(warn, "[moneyblox quest] " .. tostring(msg))
+                        -- v24.6 (per request): Quest check no longer prints anything to F9
+                        -- (the toggle and all quest logic are untouched; output is silenced)
+                        return
                 end
                 -- short, safe reprs for the debug lines (never error inside the
                 -- message building - a debug line must not kill an accept path)
@@ -15281,6 +15358,14 @@ do
                 finder_y = math.floor(num)
         end})
         inv_finder_y_slider.State(false)
+        -- v24.6: write the CURRENT (dragged) panel position into the X/Y flags
+        -- right before every config save, so it is saved where it sits now
+        if Library.PositionSyncHooks then
+                Library.PositionSyncHooks[#Library.PositionSyncHooks + 1] = function()
+                        Library.Flags["inv_finder_x"] = math.floor(tonumber(finder_x) or 0)
+                        Library.Flags["inv_finder_y"] = math.floor(tonumber(finder_y) or 0)
+                end
+        end
 
         -- ItemsList is sometimes populated after the menu is constructed.
         -- Refresh once it exists so the multi-select does not remain

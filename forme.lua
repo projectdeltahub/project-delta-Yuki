@@ -10400,11 +10400,7 @@ do
 
                         -- fixed auto-shoot: resolve the weapon's use function robustly
                         local usetypes = fps_usetypes or project_delta.fps_usetypes
-                        -- fps fix: getgc(true) walks the whole Lua heap (a visible
-                        -- freeze). when the use-types table is still missing the
-                        -- rescan used to repeat every 3s forever; it now backs off
-                        -- (3s, 6s, 12s ... max 60s) and resets once the table is found
-                        if not usetypes and tick() - (cheat.ut_rescan or 0) > (cheat.ut_rescan_gap or 3) then
+                        if not usetypes and tick() - (cheat.ut_rescan or 0) > 3 then
                                 cheat.ut_rescan = tick()
                                 for _, v in getgc(true) do
                                         if type(v) == "table" and type(rawget(v, "RangedWeaponDefault")) == "function" and type(rawget(v, "MeleeWeaponDefault")) == "function" then
@@ -10413,11 +10409,6 @@ do
                                         end
                                 end
                                 usetypes = project_delta.fps_usetypes
-                                if usetypes then
-                                        cheat.ut_rescan_gap = 3
-                                else
-                                        cheat.ut_rescan_gap = math.min((cheat.ut_rescan_gap or 3) * 2, 60)
-                                end
                         end
 
                         if not handled_by_packet and type(fps_object) == "table" and type(usetypes) == "table" then
@@ -21449,7 +21440,6 @@ do
 
         cheat.utility.new_heartbeat(LPH_NO_VIRTUALIZE(function()
                 if not finder_enabled then
-                        inv_finder_panel.scan_state = nil
                         hide_item_finder()
                         return
                 end
@@ -21465,60 +21455,33 @@ do
                         inv_finder_panel.last_scan = nil
                 end
 
-                -- fps fix: the 2s scan walked EVERY player's inventory
-                -- (GetDescendants) inside ONE frame = a hitch every 2s on a
-                -- full server. same scan, same result, now spread over a few
-                -- frames (3 players per frame) and published when finished.
-                local scan = inv_finder_panel.scan_state
-                if scan and (scan.sig ~= selection_signature or scan.ver ~= finder_selection_version) then
-                        -- selection changed mid-scan: drop it, a fresh scan starts below
-                        scan = nil
-                        inv_finder_panel.scan_state = nil
-                        inv_finder_panel.last_scan = nil
-                end
-                if not scan and (not inv_finder_panel.last_scan or (now - inv_finder_panel.last_scan >= 2)) then
+                if not inv_finder_panel.last_scan or (now - inv_finder_panel.last_scan >= 2) then
                         inv_finder_panel.last_scan = now
-                        scan = {
-                                found = {},
-                                list = selected_count > 0 and Players:GetPlayers() or {},
-                                i = 1,
-                                items = selected_items,
-                                sig = selection_signature,
-                                ver = finder_selection_version,
-                        }
-                        inv_finder_panel.scan_state = scan
-                end
-                if scan then
-                        local replicated_players = ReplicatedStorage:FindFirstChild("Players")
-                        local budget = 3
-                        local list = scan.list
-                        while scan.i <= #list and budget > 0 do
-                                local player = list[scan.i]
-                                scan.i = scan.i + 1
-                                if player ~= LocalPlayer and player.Parent then
-                                        local replicated_player = replicated_players and replicated_players:FindFirstChild(player.Name)
-                                        local player_inventory = replicated_player and replicated_player:FindFirstChild("Inventory")
-                                        if player_inventory then
-                                                budget = budget - 1
-                                                local found_for_player = {}
-                                                local inventory_objects = player_inventory:GetDescendants()
-                                                for _, item in ipairs(player_inventory:GetChildren()) do
-                                                        inventory_objects[#inventory_objects + 1] = item
-                                                end
-                                                for _, item in ipairs(inventory_objects) do
-                                                        if scan.items[item.Name] and not found_for_player[item.Name] then
-                                                                found_for_player[item.Name] = true
-                                                                scan.found[#scan.found + 1] = player.Name .. " - " .. item.Name
+                        local found_players = {}
+                        if selected_count > 0 then
+                                local replicated_players = ReplicatedStorage:FindFirstChild("Players")
+                                for _, player in ipairs(Players:GetPlayers()) do
+                                        if player ~= LocalPlayer then
+                                                local replicated_player = replicated_players and replicated_players:FindFirstChild(player.Name)
+                                                local player_inventory = replicated_player and replicated_player:FindFirstChild("Inventory")
+                                                if player_inventory then
+                                                        local found_for_player = {}
+                                                        local inventory_objects = player_inventory:GetDescendants()
+                                                        for _, item in ipairs(player_inventory:GetChildren()) do
+                                                                inventory_objects[#inventory_objects + 1] = item
+                                                        end
+                                                        for _, item in ipairs(inventory_objects) do
+                                                                if selected_items[item.Name] and not found_for_player[item.Name] then
+                                                                        found_for_player[item.Name] = true
+                                                                        found_players[#found_players + 1] = player.Name .. " - " .. item.Name
+                                                                end
                                                         end
                                                 end
                                         end
                                 end
                         end
-                        if scan.i > #list then
-                                table.sort(scan.found, function(a, b) return string.lower(a) < string.lower(b) end)
-                                inv_finder_panel.cached_found = scan.found
-                                inv_finder_panel.scan_state = nil
-                        end
+                        table.sort(found_players, function(a, b) return string.lower(a) < string.lower(b) end)
+                        inv_finder_panel.cached_found = found_players
                 end
                 local found_players = inv_finder_panel.cached_found or {}
 

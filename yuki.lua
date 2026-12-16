@@ -4462,6 +4462,7 @@ LPH_NO_VIRTUALIZE(function()
         local lplr = plrs.LocalPlayer
         local container = Instance.new("Folder", game:GetService("CoreGui").RobloxGui)
         local gui_inset = game:GetService("GuiService"):GetGuiInset()
+        local rep_storage = game:GetService("ReplicatedStorage")
 
         esp_table = {
                 __loaded = false,
@@ -4476,11 +4477,11 @@ LPH_NO_VIRTUALIZE(function()
                                         npc_check = false,
                                         visible_check = false,
                                         max_distance = 1000,
-                                        skeleton_rate = 1e-10,
                                         gradient_spin = false,
                                         gradient_speed = 360,
                                         holder_spin = false,
-                                        holder_speed = 360
+                                        holder_speed = 360,
+                                        infiniterange = false
                                 },
 
                                 enabled = false,
@@ -4492,7 +4493,6 @@ LPH_NO_VIRTUALIZE(function()
                                 health_text = false,
                                 distance = false,
                                 weapon = false,
-                                skeleton = false,
                                 flags = false,
 
                                 box_color = { Color3.new(1, 1, 1), Color3.new(1, 1, 1), 0 },
@@ -4502,7 +4502,6 @@ LPH_NO_VIRTUALIZE(function()
                                 health_text_color = { Color3.new(1, 1, 1), 0 },
                                 dist_color = { Color3.new(1, 1, 1), 0 },
                                 weapon_color = { Color3.new(1, 1, 1), 0 },
-                                skeleton_color = { Color3.new(1, 1, 1), 0 },
                                 flags_color = { Color3.new(1, 1, 1), 0 },
 
                                 box_rotation = 0,
@@ -4553,26 +4552,6 @@ LPH_NO_VIRTUALIZE(function()
                 _Vector3new(1, 1, -1),
                 _Vector3new(1, 1, 1),
                 _Vector3new(1, -1, 1)
-        }
-        local skeleton_order = {
-                ["LeftFoot"] = "LeftLowerLeg",
-                ["LeftLowerLeg"] = "LeftUpperLeg",
-                ["LeftUpperLeg"] = "LowerTorso",
-
-                ["RightFoot"] = "RightLowerLeg",
-                ["RightLowerLeg"] = "RightUpperLeg",
-                ["RightUpperLeg"] = "LowerTorso",
-
-                ["LeftHand"] = "LeftLowerArm",
-                ["LeftLowerArm"] = "LeftUpperArm",
-                ["LeftUpperArm"] = "UpperTorso",
-
-                ["RightHand"] = "RightLowerArm",
-                ["RightLowerArm"] = "RightUpperArm",
-                ["RightUpperArm"] = "UpperTorso",
-
-                ["LowerTorso"] = "UpperTorso",
-                ["UpperTorso"] = "Head"
         }
         local esp = {}
         esp.create_obj = function(new, args, tbl)
@@ -4625,15 +4604,13 @@ LPH_NO_VIRTUALIZE(function()
                 return _Vector2new(screen.X, screen.Y) + gui_inset, inBounds, screen.Z
         end
 
-        -- fps fix: the 8-slot corner buffer was table.create'ed on every call (per player per
-        -- frame); VERTICES is a constant so one buffer is allocated here and reused
-        local corners_buffer = table.create(#VERTICES)
         local function calculateCorners(cframe, size)
+                local corners = table.create(#VERTICES)
                 for i, vertice in VERTICES do
-                        corners_buffer[i] = worldToScreen((cframe + size * 0.5 * vertice).Position)
+                        corners[i] = worldToScreen((cframe + size * 0.5 * vertice).Position)
                 end
 
-                return _Vector2zeromin(Camera.ViewportSize, unpack(corners_buffer)), _Vector2zeromax(Vector2.zero, unpack(corners_buffer))
+                return _Vector2zeromin(Camera.ViewportSize, unpack(corners)), _Vector2zeromax(Vector2.zero, unpack(corners))
         end
 
         local create_esp, create_object_esp, create_corpse_esp, create_item_esp, destroy_esp;
@@ -4877,17 +4854,6 @@ LPH_NO_VIRTUALIZE(function()
                         }, obj)
                 end
 
-                local main_wireframe = esp.create_obj("WireframeHandleAdornment", {
-                        Parent = container,
-                        Color3 = Color3.new(1, 1, 1),
-                        Transparency = 0,
-                        AlwaysOnTop = true,
-                        CFrame = CFrame.new(),
-                        Scale = Vector3.one,
-                        Thickness = 1,
-                        AdornCullingMode = Enum.AdornCullingMode.Automatic
-                }, obj)
-
 
 
                 local settings = esp_table.settings.enemy
@@ -4897,8 +4863,7 @@ LPH_NO_VIRTUALIZE(function()
 
 
                 local team_check, dead_check, dist_check, npc_check, visible_check = main_settings.team_check, main_settings.dead_check, main_settings.dist_check, main_settings.npc_check, main_settings.visible_check
-                local skeleton_rate = (main_settings.skeleton_rate <= 0 and 1 / 30) or math.max(main_settings.skeleton_rate, 1 / 30) -- clamp: never rebuild skeleton faster than 30 Hz (default was every frame)
-                local max_distance, update_skeleton = main_settings.max_distance, settings.skeleton
+                local max_distance = main_settings.max_distance
                 local weapon_enabled, box_rotation = settings.weapon, settings.box_rotation
 
                 local gradient_spin, gradient_speed = main_settings.gradient_spin, main_settings.gradient_speed
@@ -4906,21 +4871,15 @@ LPH_NO_VIRTUALIZE(function()
 
                 local get_team, get_gun = esp_table.get_team, esp_table.get_gun
 
-                local setvis_cache, skeleton_tick, flag_tick = false, 0, 0
+                local setvis_cache, flag_tick = false, 0
+                local infinite_fallback = false
                 local cham_vis_ok, cham_applied = true, false
                 local part_cache = table.create(15)
                 local last_dist_text, last_weapon_text, last_weapon_pos, last_hp_text, last_hp_frac = nil, nil, nil, nil, nil
-                -- fps fix caches live on the plr table (plr._*): pooling them there adds no
-                -- upvalues to plr.render (Lua caps 60 upvalues) - see the render body below
-                -- plr._pcpool   pooled {CFrame, Size} entries per body-part name
-                -- plr._lpx/_lpy/_lsx/_lsy  last holder rect written
-                -- plr._ldm/_lhi last rounded distance / hp ints
-                -- plr._cc/_cr/_ch        cached character / root / humanoid
 
                 function plr:forceupdate()
                         team_check, dead_check, dist_check, npc_check, visible_check = main_settings.team_check, main_settings.dead_check, main_settings.dist_check, main_settings.npc_check, main_settings.visible_check
-                        skeleton_rate = (main_settings.skeleton_rate <= 0 and 1 / 30) or math.max(main_settings.skeleton_rate, 1 / 30)
-                        max_distance, update_skeleton = main_settings.max_distance, settings.skeleton
+                        max_distance = main_settings.max_distance
                         weapon_enabled, box_rotation = settings.weapon, settings.box_rotation
 
                         gradient_spin, gradient_speed = main_settings.gradient_spin, main_settings.gradient_speed
@@ -4963,10 +4922,6 @@ LPH_NO_VIRTUALIZE(function()
                         main_weapon.Visible = settings.weapon
                         main_weapon.TextColor3 = settings.weapon_color[1]
                         main_weapon.TextTransparency = settings.weapon_color[2]
-
-                        main_wireframe.Visible = settings.skeleton
-                        main_wireframe.Color3 = settings.skeleton_color[1]
-                        main_wireframe.Transparency = settings.skeleton_color[2]
 
                         flag_holder.Visible = settings.flags
                         for _, flag in flags_table do
@@ -5029,17 +4984,6 @@ LPH_NO_VIRTUALIZE(function()
                         setvis_cache = bool
 
                         main_holder.Visible = bool
-                        -- bug fix: the skeleton wireframe was never touched here - a dead /
-                        -- despawned / off-screen / out-of-range entity kept rendering the LAST
-                        -- drawn skeleton frozen in place (the game leaves ragdoll corpses with a
-                        -- live root, so the old lines never vanished). hide + drop the lines when
-                        -- the entity is hidden, restore the toggle state when it comes back.
-                        if bool then
-                                if not main_wireframe.Visible then main_wireframe.Visible = settings.skeleton end
-                        else
-                                if main_wireframe.Visible then main_wireframe.Visible = false end
-                                main_wireframe:Clear()
-                        end
                         for part, cham in chams_table do
                                 cham.cham.Adornee = bool and settings.chams and (not settings.chams_visible_only or cham_vis_ok) and part or nil
                         end
@@ -5092,10 +5036,19 @@ LPH_NO_VIRTUALIZE(function()
                         plr.connections["character_removing"] = plr_instance.CharacterRemoving:Connect(character_removing)
                 end
 
+                local exit_fallback = function()
+                        -- leaving the infinite-range name tag state: restore element visibility
+                        if not infinite_fallback then return end
+                        infinite_fallback = false
+                        main_name.Text = plr_instance.Name
+                        plr:forceupdate()
+                        main_holder.Visible = false
+                end
+
                 plr.render = function(delta, camera_position, current_tick)
-                        skeleton_tick = skeleton_tick + (delta)
 
                         if not settings.enabled then
+                                exit_fallback()
                                 return plr:togglevis(false)
                         end
 
@@ -5104,24 +5057,75 @@ LPH_NO_VIRTUALIZE(function()
                         end
 
                         character = is_npc and plr_instance or plr_instance.Character
-                        -- fps fix: the HRP/Humanoid lookups ran per frame per player; the rig only
-                        -- changes on respawn, so they are cached per character (self-healing: if a
-                        -- part disappears it is re-found immediately, same behaviour as before)
-                        if character ~= plr._cc then
-                                plr._cc = character
-                                plr._cr = is_helicopter and character and character.PrimaryPart or character and _FindFirstChild(character, "HumanoidRootPart")
-                                plr._ch = character and _FindFirstChildOfClass(character, "Humanoid")
-                        else
-                                if plr._cr and plr._cr.Parent ~= character then
-                                        plr._cr = is_helicopter and character.PrimaryPart or _FindFirstChild(character, "HumanoidRootPart")
-                                end
-                                if plr._ch and plr._ch.Parent ~= character then
-                                        plr._ch = _FindFirstChildOfClass(character, "Humanoid")
-                                end
-                        end
-                        root, humanoid = plr._cr, plr._ch
+                        root = is_helicopter and character.PrimaryPart or character and _FindFirstChild(character, "HumanoidRootPart")
+                        humanoid = character and _FindFirstChildOfClass(character, "Humanoid")
 
-                        if not (character and root and humanoid) then
+                        -- v23.37: with Force render OFF, a character that exists
+                        -- only because a previous Force render session streamed it
+                        -- in (regions stream out only under memory pressure, so
+                        -- they linger after the toggle is off) is treated as
+                        -- characterless once it is beyond the map's streaming
+                        -- target radius: the ESP falls through to the Infinite
+                        -- range name tag / hidden state - exactly what it drew
+                        -- for that player before Force render was ever enabled -
+                        -- instead of drawing on a stale far body that the
+                        -- clean-off pass is hiding
+                        local fr_stale_far = false
+                        if character and root and humanoid and (not is_npc)
+                                and (not cheat.force_render_range)
+                                and cheat.force_render_touched
+                                and cheat.force_render_touched[plr_instance]
+                                and cheat.force_render_restore_radius then
+                                fr_stale_far = (camera_position - root.Position).Magnitude > cheat.force_render_restore_radius
+                        end
+                        -- v23.38: pin.reta V2 parity - a character that replicated
+                        -- as a shell (no Head streamed in yet) is "not rendered":
+                        -- the ESP falls back to the LastVerifiedPos name tag
+                        -- instead of hiding the player (this was why far players
+                        -- vanished with Force render on)
+                        local fr_shell = false
+                        if character and root and humanoid and (not is_npc) and (not is_helicopter)
+                                and (not _FindFirstChild(character, "Head")) then
+                                fr_shell = true
+                        end
+                        if (not (character and root and humanoid)) or fr_stale_far or fr_shell then
+                                -- infinite range (ported from pin.reta V2): character is streamed
+                                -- out / missing, fall back to the server-verified position from
+                                -- ReplicatedStorage.Players.<name>.Status.UAC.LastVerifiedPos and
+                                -- show a name tag with the distance there
+                                if main_settings.infiniterange and not is_npc then
+                                        local rp_plr = rep_storage:FindFirstChild("Players")
+                                        rp_plr = rp_plr and _FindFirstChild(rp_plr, plr_instance.Name)
+                                        local plr_status = rp_plr and _FindFirstChild(rp_plr, "Status")
+                                        local uac = plr_status and _FindFirstChild(plr_status, "UAC")
+                                        local worldpos = uac and uac:GetAttribute("LastVerifiedPos")
+                                        local screenpos, onscreen
+                                        if typeof(worldpos) == "Vector3" then
+                                                screenpos, onscreen = worldToScreen(worldpos)
+                                        end
+                                        if screenpos and onscreen then
+                                                plr:togglevis(false)
+                                                infinite_fallback = true
+                                                main_holder.Visible = true
+                                                main_holder.Position = UDim2.fromOffset(screenpos.X - gui_inset.X, screenpos.Y - gui_inset.Y)
+                                                main_holder.Size = UDim2.fromScale(0, 0)
+                                                main_box.Enabled = false
+                                                main_box_outline_1.Enabled = false
+                                                main_box_outline_2.Enabled = false
+                                                health_bar_holder.Visible = false
+                                                main_health_text.Visible = false
+                                                main_distance.Visible = false
+                                                main_weapon.Visible = false
+                                                flag_holder.Visible = false
+                                                main_name.Visible = true
+                                                local name_text = plr_instance.Name .. " [" .. mathround((worldpos - camera_position).Magnitude / 3) .. "]"
+                                                if main_name.Text ~= name_text then
+                                                        main_name.Text = name_text
+                                                end
+                                                return
+                                        end
+                                end
+                                exit_fallback()
                                 return plr:togglevis(false)
                         end
 
@@ -5137,9 +5141,31 @@ LPH_NO_VIRTUALIZE(function()
                                 return plr:togglevis(false)
                         end
 
-                        if (dist_check) and (humanoid_distance > max_distance) then
+                        -- v23.36 FIX ("force render shows names past 2000 studs
+                        -- but players closer than that vanish - want everyone
+                        -- 1-3000 visible when it is on"): this check was hiding
+                        -- everyone who HAS a character (the game replicates
+                        -- characters at close range) whenever they were farther
+                        -- than the ESP "Max distance" setting, while the
+                        -- infinite-range fallback (characterless players, UAC
+                        -- position name tag) has NO distance limit at all - so
+                        -- with Force render on, far names showed and close
+                        -- players vanished, exactly inverted. while "Force
+                        -- render all players" is enabled the gate now uses the
+                        -- LARGER of the ESP Max distance and the Force render
+                        -- distance slider, so everybody inside the force render
+                        -- range passes the check; with the toggle off the ESP
+                        -- Max distance setting applies unchanged (and with
+                        -- "Distance check" unticked this is a no-op).
+                        local esp_max_distance = max_distance
+                        local force_render_range = cheat.force_render_range
+                        if force_render_range and (force_render_range > esp_max_distance) then
+                                esp_max_distance = force_render_range
+                        end
+                        if (dist_check) and (humanoid_distance > esp_max_distance) then
                                 return plr:togglevis(false)
                         end
+
                         if (visible_check) and not cheat.is_pos_visible(camera_position, root.Position, character) then
                                 return plr:togglevis(false)
                         end
@@ -5154,30 +5180,14 @@ LPH_NO_VIRTUALIZE(function()
                         do
                                 local count = 0
                                 table.clear(part_cache) -- reuse table instead of allocating every frame
-                                local pool = plr._pcpool -- fps fix: reuse the inner tables instead of allocating ~15 per frame
-                                if not pool then pool = {} plr._pcpool = pool end
                                 for _, part in character:GetChildren() do
                                         if _IsA(part, "BasePart") and isBodyPart(part.Name) then
-                                                local entry = pool[part.Name]
-                                                if not entry then
-                                                        entry = {}
-                                                        pool[part.Name] = entry
-                                                end
-                                                entry[1] = part.CFrame
-                                                entry[2] = part.Size
-                                                part_cache[part.Name] = entry
+                                                part_cache[part.Name] = {part.CFrame, part.Size}
                                                 count = count + (1)
                                         end
                                 end
                                 if is_helicopter then
-                                        local entry = pool[root.Name]
-                                        if not entry then
-                                                entry = {}
-                                                pool[root.Name] = entry
-                                        end
-                                        entry[1] = root.CFrame
-                                        entry[2] = root.Size
-                                        part_cache[root.Name] = entry
+                                        part_cache[root.Name] = {root.CFrame, root.Size}
                                 end
                                 if count <= 0 then
                                         return plr:togglevis(false)
@@ -5186,6 +5196,12 @@ LPH_NO_VIRTUALIZE(function()
                         end
 
                         plr:togglevis(true)
+                        if infinite_fallback then
+                                -- leaving the infinite-range name tag: restore per-settings element visibility
+                                infinite_fallback = false
+                                main_name.Text = plr_instance.Name
+                                plr:forceupdate()
+                        end
 
                         cham_vis_ok = true
                         if settings.chams and settings.chams_visible_only and not is_npc then
@@ -5217,27 +5233,15 @@ LPH_NO_VIRTUALIZE(function()
                         do
                                 local pos = topLeft
                                 local size = bottomRight - topLeft
-                                -- fps fix: write the holder rect only when it actually moves (forces
-                                -- engine GUI relayout per player per frame otherwise)
-                                local px, py = pos.X - gui_inset.X, pos.Y - gui_inset.Y
-                                local sx, sy = size.X, size.Y
-                                if px ~= plr._lpx or py ~= plr._lpy then
-                                        plr._lpx, plr._lpy = px, py
-                                        main_holder.Position = UDim2.fromOffset(px, py)
-                                end
-                                if sx ~= plr._lsx or sy ~= plr._lsy then
-                                        plr._lsx, plr._lsy = sx, sy
-                                        main_holder.Size = UDim2.fromOffset(sx, sy)
-                                end
+                                main_holder.Position = UDim2.fromOffset(pos.X - gui_inset.X, pos.Y - gui_inset.Y)
+                                main_holder.Size = UDim2.fromOffset(size.X, size.Y)
                         end
 
                         do
-                                -- fps fix: compare the rounded ints first - the string is only built when the value changed
-                                local dist_m = mathround(humanoid_distance / 3)
-                                if dist_m ~= plr._ldm then
-                                        plr._ldm = dist_m
-                                        last_dist_text = dist_m .. "m"
-                                        main_distance.Text = last_dist_text
+                                local dist_text = mathround(humanoid_distance / 3) .. "m"
+                                if dist_text ~= last_dist_text then -- skip redundant Text writes (GUI relayout is expensive)
+                                        last_dist_text = dist_text
+                                        main_distance.Text = dist_text
                                 end
                                 if weapon_enabled then
                                         local gun = is_npc and "???" or get_gun(plr_instance, character, humanoid)
@@ -5259,12 +5263,10 @@ LPH_NO_VIRTUALIZE(function()
                         end
 
                         do
-                                -- fps fix: compare the rounded int first - tostring only on change
-                                local hp_int = mathfloor(humanoid_health)
-                                if hp_int ~= plr._lhi then
-                                        plr._lhi = hp_int
-                                        last_hp_text = tostring(hp_int)
-                                        main_health_text.Text = last_hp_text
+                                local hp_text = tostring(mathfloor(humanoid_health))
+                                if hp_text ~= last_hp_text then
+                                        last_hp_text = hp_text
+                                        main_health_text.Text = hp_text
                                 end
                                 local hp_frac = 1 - humanoid_health / humanoid_max_health
                                 if hp_frac ~= last_hp_frac then
@@ -5286,33 +5288,6 @@ LPH_NO_VIRTUALIZE(function()
                                         flag.Visible = true
                                         if flag_text then flag.Text = flag_text end
                                 end
-                        end
-
-                        if not is_helicopter and update_skeleton and skeleton_tick > skeleton_rate then
-                                skeleton_tick = skeleton_tick % skeleton_rate
-                                main_wireframe:Clear() -- clear only when we are about to redraw
-                                local root_pos = root.CFrame
-                                if main_wireframe.Adornee ~= root then main_wireframe.Adornee = root end -- fps fix: write only when it changes
-
-                                local points = table.create(15 * 2)
-                                local counter = 0
-
-                                for part_name, info in part_cache do
-                                        local parent_part = skeleton_order[part_name]
-                                        local parent_info = parent_part and part_cache[parent_part]
-                                        if not (parent_info) then
-                                                continue
-                                        end
-
-                                        local part_pos, parent_pos = info[1], parent_info[1]
-
-                                        points[counter + 1] = _VectorToObjectSpace(root_pos, part_pos.Position - root_pos.Position)
-                                        points[counter + 2] = _VectorToObjectSpace(root_pos, parent_pos.Position - root_pos.Position)
-
-                                        counter = counter + (2)
-                                end
-
-                                main_wireframe:AddLines(points)
                         end
                 end
 
@@ -5385,7 +5360,6 @@ LPH_NO_VIRTUALIZE(function()
                 local main_part = _FindFirstChild(object, "UpperTorso")
                 local corpse_name = object.Name
                 local corpse_text_tick, last_corpse_text = 0, nil
-                -- fps fix: holder Position only written when it moves (cached on plr: no extra upvalues)
 
 
                 local dist_check, max_distance = main_settings.dist_check, main_settings.max_distance
@@ -5423,6 +5397,18 @@ LPH_NO_VIRTUALIZE(function()
                         end
 
                         local corpse_position = main_part.Position
+
+                        -- v23.25 fps fix: the cheap 3d distance check now runs
+                        -- BEFORE the screen projection - every corpse beyond the
+                        -- distance (and dist_check on) used to pay a full
+                        -- WorldToViewportPoint per frame just to be hidden. the
+                        -- end state per corpse per frame is identical: hidden
+                        -- stays hidden, shown stays shown.
+                        local corpse_distance = (camera_position - corpse_position).Magnitude
+                        if (dist_check) and (corpse_distance > max_distance) then
+                                return plr:togglevis(false)
+                        end
+
                         local screen_pos, on_screen = _WorldToViewportPoint(Camera, corpse_position)
 
                         if not on_screen then
@@ -5431,20 +5417,10 @@ LPH_NO_VIRTUALIZE(function()
 
                         screen_pos = _Vector2new(screen_pos.X, screen_pos.Y)
 
-                        local corpse_distance = (camera_position - corpse_position).Magnitude
-
-                        if (dist_check) and (corpse_distance > max_distance) then
-                                return plr:togglevis(false)
-                        end
-
                         plr:togglevis(true)
 
                         do
-                                local cpx, cpy = screen_pos.X - gui_inset.X, screen_pos.Y - gui_inset.Y
-                                if cpx ~= plr._cpx or cpy ~= plr._cpy then -- fps fix: skip redundant Position writes (GUI relayout)
-                                        plr._cpx, plr._cpy = cpx, cpy
-                                        main_holder.Position = UDim2.fromOffset(cpx, cpy)
-                                end
+                                main_holder.Position = UDim2.fromOffset(screen_pos.X - gui_inset.X, screen_pos.Y - gui_inset.Y)
 
                                 corpse_text_tick = corpse_text_tick + (delta)
                                 if corpse_text_tick >= 0.1 then -- text rebuilds at 10 Hz, position still tracks every frame
@@ -5574,7 +5550,6 @@ LPH_NO_VIRTUALIZE(function()
                 end
 
                 local item_value_cache, item_text_tick, last_item_text = nil, 0, nil
-                -- fps fix: cached ItemProperties handle + guarded Position writes (cached on plr: no extra upvalues)
                 local last_should_dur, last_curr_size, last_max_size = nil, nil, nil
 
                 plr.render = function(delta, camera_position, current_tick)
@@ -5592,6 +5567,19 @@ LPH_NO_VIRTUALIZE(function()
                         end
 
                         local item_position = main_part.Position
+
+                        -- v23.25 fps fix: the cheap 3d distance check now runs
+                        -- BEFORE the screen projection - with item ESP + dist_check
+                        -- on (the defaults) every dropped item beyond the radius
+                        -- used to pay a full WorldToViewportPoint per frame just to
+                        -- be hidden; on a loot-heavy map that was hundreds of
+                        -- projections per frame. the end state per item per frame
+                        -- is identical: hidden stays hidden, shown stays shown.
+                        local item_distance = (camera_position - item_position).Magnitude
+                        if (dist_check) and (item_distance > max_distance) then
+                                return plr:togglevis(false)
+                        end
+
                         local screen_pos, on_screen = _WorldToViewportPoint(Camera, item_position)
 
                         if not on_screen then
@@ -5600,37 +5588,20 @@ LPH_NO_VIRTUALIZE(function()
 
                         screen_pos = _Vector2new(screen_pos.X, screen_pos.Y)
 
-                        local item_distance = (camera_position - item_position).Magnitude
-
-                        if (dist_check) and (item_distance > max_distance) then
-                                return plr:togglevis(false)
-                        end
-
                         plr:togglevis(true)
 
-                        -- fps fix: the ItemProperties find + 4 GetAttribute reads used to run every
-                        -- frame per item; they only feed the 10 Hz text / durability bar, so they are
-                        -- read inside the 10 Hz block now (visual refresh cadence is unchanged)
                         local item_itemlist = main_value.Value
-                        local item_properties = plr._props
-                        if not (item_properties and item_properties.Parent == item_itemlist) then
-                                item_properties = item_itemlist and _FindFirstChild(item_itemlist, "ItemProperties")
-                                plr._props = item_properties
-                        end
+                        local item_properties = item_itemlist and _FindFirstChild(item_itemlist, "ItemProperties")
+                        local item_amount = main_value:GetAttribute("Amount")
+                        local item_durability = main_value:GetAttribute("Durability")
+                        local item_maxdurability = main_value:GetAttribute("MaxDurability")
+                        local item_originalmaxdurability = item_properties and item_properties:GetAttribute("OriginalMaxDurability")
                         do
-                                local ipx, ipy = screen_pos.X - gui_inset.X, screen_pos.Y - gui_inset.Y
-                                if ipx ~= plr._ipx or ipy ~= plr._ipy then -- fps fix: skip redundant Position writes (GUI relayout)
-                                        plr._ipx, plr._ipy = ipx, ipy
-                                        main_holder.Position = UDim2.fromOffset(ipx, ipy)
-                                end
+                                main_holder.Position = UDim2.fromOffset(screen_pos.X - gui_inset.X, screen_pos.Y - gui_inset.Y)
 
                                 item_text_tick = item_text_tick + (delta)
                                 if item_text_tick >= 0.1 then -- text rebuilds at 10 Hz, position still tracks every frame
                                         item_text_tick = item_text_tick % 0.1
-                                        local item_amount = main_value:GetAttribute("Amount")
-                                        local item_durability = main_value:GetAttribute("Durability")
-                                        local item_maxdurability = main_value:GetAttribute("MaxDurability")
-                                        local item_originalmaxdurability = item_properties and item_properties:GetAttribute("OriginalMaxDurability")
                                         local text_buffer = item_name
 
                                         if distance_enabled then
@@ -5647,21 +5618,21 @@ LPH_NO_VIRTUALIZE(function()
                                                 last_item_text = text_buffer
                                                 main_text.Text = text_buffer
                                         end
+                                end
+                        end
 
-                                        local should_durability = durability_bar_enabled and item_durability and item_maxdurability
-                                        if should_durability ~= last_should_dur then
-                                                last_should_dur = should_durability
-                                                durability_holder.Visible = should_durability
-                                        end
-                                        if should_durability then
-                                                local curr_size = item_durability / item_originalmaxdurability
-                                                local max_size = 1 - item_maxdurability / item_originalmaxdurability
-                                                if curr_size ~= last_curr_size or max_size ~= last_max_size then
-                                                        last_curr_size, last_max_size = curr_size, max_size
-                                                        current_durability.Size = UDim2.new(curr_size, -2, 0, 1)
-                                                        max_durability.Size = UDim2.new(max_size, max_size == 0 and 0 or -1, 0, 1)
-                                                end
-                                        end
+                        local should_durability = durability_bar_enabled and item_durability and item_maxdurability
+                        if should_durability ~= last_should_dur then
+                                last_should_dur = should_durability
+                                durability_holder.Visible = should_durability
+                        end
+                        if should_durability then
+                                local curr_size = item_durability / item_originalmaxdurability
+                                local max_size = 1 - item_maxdurability / item_originalmaxdurability
+                                if curr_size ~= last_curr_size or max_size ~= last_max_size then
+                                        last_curr_size, last_max_size = curr_size, max_size
+                                        current_durability.Size = UDim2.new(curr_size, -2, 0, 1)
+                                        max_durability.Size = UDim2.new(max_size, max_size == 0 and 0 or -1, 0, 1)
                                 end
                         end
                 end
@@ -8740,21 +8711,6 @@ do
                                 cheat.EspLibrary.icaca()
                         end})
                 end
-
-                local skeleton_rate_slider = nil
-                espsec:Toggle({Name = "Skeleton", Value = false, Flag = "esp_skeleton", Callback = function(bool)
-                        enemy_sets.skeleton = bool
-                        if skeleton_rate_slider then skeleton_rate_slider.State(bool) end
-                        cheat.EspLibrary.icaca()
-                end}):Colorpicker({Name = "Skeleton color", Value = Color3.new(1, 1, 1), Usealpha = true, Flag = "esp_skeleton_color", Callback = function(color)
-                        enemy_sets.skeleton_color = {color.c, color.a}
-                        cheat.EspLibrary.icaca()
-                end})
-                skeleton_rate_slider = espsec:Slider({Name = "Skeleton update rate", Min = 0, Max = 1, Float = 0.01, Value = 0, Flag = "esp_skeleton_rate", Callback = function(int)
-                        enemy_main_sets.skeleton_rate = int
-                        cheat.EspLibrary.icaca()
-                end})
-                skeleton_rate_slider.State(false)
 
                 local chams_visible_toggle = nil
                 local chams_glow_slider = nil
